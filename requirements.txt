@@ -1,0 +1,24 @@
+# Core, local inference, Windows tools, OCR, browser automation, and Qt UI.
+# torch/torch-directml are intentionally not dependencies.
+--extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+PySide6-Essentials>=6.8,<7
+comtypes>=1.4,<2
+huggingface-hub>=0.30,<2
+jsonschema>=4.23,<5
+llama-cpp-python==0.3.38
+mss>=9.0,<11
+numpy>=1.26,<3
+Pillow>=11,<13
+playwright>=1.48,<2
+psutil>=6.1,<8
+pyautogui>=0.9.54,<1
+pycaw>=20240207
+pynput>=1.7.7,<2
+pyperclip>=1.9,<2
+pyttsx3>=2.90,<3
+rapidfuzz>=3.10,<4
+rapidocr-onnxruntime>=1.4,<2
+screen-brightness-control>=0.24,<1
+Send2Trash>=1.8.3,<2
+tqdm>=4.67,<5
+winsdk>=1.0.0b10,<2

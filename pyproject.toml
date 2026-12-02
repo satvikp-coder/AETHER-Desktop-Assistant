@@ -1,0 +1,102 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aether-assistant"
+version = "1.0.0"
+description = "A local-first Windows personal assistant with a bounded, approval-gated tool runtime."
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+  { name = "AETHER contributors" },
+]
+keywords = ["windows", "assistant", "local-llm", "automation", "pyside6"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Win32 (MS Windows)",
+  "Intended Audience :: End Users/Desktop",
+  "Operating System :: Microsoft :: Windows :: Windows 10",
+  "Operating System :: Microsoft :: Windows :: Windows 11",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Desktop Environment",
+]
+dependencies = [
+  "PySide6-Essentials>=6.8,<7",
+  "comtypes>=1.4,<2",
+  "huggingface-hub>=0.30,<2",
+  "jsonschema>=4.23,<5",
+  "llama-cpp-python==0.3.38",
+  "mss>=9.0,<11",
+  "numpy>=1.26,<3",
+  "Pillow>=11,<13",
+  "playwright>=1.48,<2",
+  "psutil>=6.1,<8",
+  "pyautogui>=0.9.54,<1",
+  "pycaw>=20240207",
+  "pynput>=1.7.7,<2",
+  "pyperclip>=1.9,<2",
+  "pyttsx3>=2.90,<3",
+  "rapidfuzz>=3.10,<4",
+  "rapidocr-onnxruntime>=1.4,<2",
+  "screen-brightness-control>=0.24,<1",
+  "Send2Trash>=1.8.3,<2",
+  "tqdm>=4.67,<5",
+  "winsdk>=1.0.0b10,<2",
+]
+
+[project.optional-dependencies]
+voice = [
+  "faster-whisper>=1.1,<2",
+  "kokoro-onnx>=0.4.9,<1",
+  "piper-tts==1.3.0",
+  "sounddevice>=0.5.1,<0.6",
+]
+dev = [
+  "build>=1.2,<2",
+  "mypy>=1.14,<2",
+  "pyinstaller>=6.11,<7",
+  "pytest>=8.3,<10",
+  "pytest-cov>=6,<8",
+  "ruff>=0.9,<1",
+]
+
+[project.scripts]
+aether = "aether.__main__:main"
+
+[project.gui-scripts]
+aether-gui = "aether.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["aether*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+aether = ["assets/*.svg"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = [".venv-build", "build/tools", "build/work", "build/smoke-data", "dist"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = [
+  "RUF001", # Ambiguous Unicode is intentional in UI copy and normalization fixtures.
+  "SIM105", # Explicit exception boundaries document best-effort callbacks and cleanup.
+  "SIM112", # Windows environment variable names are case-insensitive.
+]
+
+[tool.ruff.lint.per-file-ignores]
+"aether/core/contracts.py" = ["UP042"] # Avoid changing public string-enum semantics during lint adoption.
+"aether/tools/browser_tools.py" = [
+  "B018", # Accessing ParseResult.port intentionally validates the port.
+  "B904", # Preserve the established browser-facing exception translation.
+]

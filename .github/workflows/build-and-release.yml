@@ -1,0 +1,94 @@
+name: Build and release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test and lint
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Run tests
+        shell: pwsh
+        run: python -m pytest -v
+
+      - name: Run Ruff
+        shell: pwsh
+        run: python -m ruff check .
+
+  build-exe:
+    name: Build Windows installer
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress --yes
+
+      # This runs the tests again, builds the onedir app and installer, and
+      # enforces the strict installer size limit before any upload occurs.
+      - name: Build installer
+        shell: pwsh
+        run: python build/build.py --require-installer
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AETHER-Setup-Windows-x64
+          path: dist/AETHER-Setup-Windows-x64.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-exe
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: AETHER-Setup-Windows-x64
+          path: dist
+
+      - name: Create release with installer
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/AETHER-Setup-Windows-x64.exe
+          generate_release_notes: true

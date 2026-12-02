@@ -1,0 +1,7 @@
+# Optional offline voice runtime. Install requirements.txt first (or use .[voice]).
+# piper-tts 1.3.0 supplies a CPython 3.9+ abi3 Windows wheel; newer releases may
+# require a source build. Do not install Piper's "train" extra (it pulls torch).
+faster-whisper>=1.1,<2
+kokoro-onnx>=0.4.9,<1
+piper-tts==1.3.0
+sounddevice>=0.5.1,<0.6
