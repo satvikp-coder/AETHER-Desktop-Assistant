@@ -105,6 +105,9 @@ def test_cleanup_analysis_includes_chrome_cache_as_safe_and_deduplicates_overlap
     cache.mkdir()
     cached = cache / "cached.bin"
     cached.write_bytes(b"cache")
+    # Older than zero for the cache tier but newer than the 24-hour generic
+    # temp tier; this also avoids clock-resolution races on fast CI runners.
+    set_age(cached, 2 * 60 * 60)
     monkeypatch.setattr(system_tools, "_temporary_root", lambda: tmp_path)
     monkeypatch.setattr(system_tools, "_windows_temp_root", lambda: tmp_path / "absent")
     monkeypatch.setattr(system_tools, "_windows_update_download_root", lambda: tmp_path / "absent-update-cache")
