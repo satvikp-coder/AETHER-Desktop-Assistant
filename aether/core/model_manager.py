@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import io
 import json
 import threading
 from collections.abc import Callable, Mapping, Sequence
@@ -246,6 +247,13 @@ class ModelManager:
         manager = self
 
         class ProgressTqdm(tqdm):  # type: ignore[misc, valid-type]
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                # PyInstaller's windowed bootloader sets stdout/stderr to None.
+                # tqdm otherwise crashes in print_status with NoneType.write.
+                if kwargs.get("file") is None:
+                    kwargs["file"] = io.StringIO()
+                super().__init__(*args, **kwargs)
+
             def update(self, n: float = 1) -> bool | None:
                 result = super().update(n)
                 manager._progress(
@@ -258,16 +266,32 @@ class ModelManager:
 
         return ProgressTqdm
 
+    def _valid_cached_artifact(self, path: Path, filename: str) -> bool:
+        """Reject empty/truncated cache files and invalid primary GGUF headers."""
+        try:
+            if not path.is_file() or path.stat().st_size < 8:
+                return False
+            if filename == self._selection.filename:
+                with path.open("rb") as stream:
+                    return stream.read(4) == b"GGUF"
+            return True
+        except OSError:
+            return False
+
     def _ensure_artifact(self, filename: str) -> Path:
-        """Download one GGUF shard, or return its complete cached copy."""
+        """Download one GGUF shard, or return its validated cached copy."""
         target = self._model_directory / filename
-        if target.is_file() and target.stat().st_size > 0:
+        if self._valid_cached_artifact(target, filename):
             size = target.stat().st_size
             self._progress("complete", size, size, filename)
             return target
+        if target.exists():
+            quarantine = target.with_name(f"{target.name}.corrupt")
+            quarantine.unlink(missing_ok=True)
+            target.replace(quarantine)
 
         with _download_lock(self._selection.repo_id, filename):
-            if target.is_file() and target.stat().st_size > 0:
+            if self._valid_cached_artifact(target, filename):
                 size = target.stat().st_size
                 self._progress("complete", size, size, filename)
                 return target

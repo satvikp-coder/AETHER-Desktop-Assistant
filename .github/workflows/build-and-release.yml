@@ -62,7 +62,7 @@ jobs:
       # enforces the strict installer size limit before any upload occurs.
       - name: Build installer
         shell: pwsh
-        run: python build/build.py --require-installer
+        run: python build/build.py --require-installer --voice
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4

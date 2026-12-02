@@ -12,6 +12,12 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "AETHER"
+DEFAULT_NIM_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+SUPPORTED_NIM_MODELS = (
+    DEFAULT_NIM_MODEL,
+    "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "nvidia/nemotron-3-ultra-550b-a55b",
+)
 _SETTINGS_LOCK = threading.RLock()
 
 
@@ -45,8 +51,13 @@ class Settings:
     chrome_profile_aliases: dict[str, str] = field(default_factory=dict)
     project_folders: dict[str, str] = field(default_factory=dict)
     startup_enabled: bool = False
-    voice_enabled: bool = False
-    wake_word_enabled: bool = False
+    start_in_tray: bool = True
+    voice_enabled: bool = True
+    wake_word_enabled: bool = True
+    nim_enabled: bool = True
+    nim_model: str = DEFAULT_NIM_MODEL
+    nim_timeout_seconds: int = 30
+    nim_cloud_consent: bool = False
     whisper_model: str = "base.en"
     piper_voice: str = "en_US-lessac-medium"
     hotkey: str = "<alt>+space"
@@ -70,6 +81,11 @@ class Settings:
                 values: dict[str, Any] = {
                     key: value for key, value in raw.items() if key in allowed
                 }
+                # Preserve the pre-voice defaults during migration. Fresh installs
+                # enable voice, but an older config must not start the microphone
+                # merely because new fields were introduced.
+                values.setdefault("voice_enabled", False)
+                values.setdefault("wake_word_enabled", False)
                 settings = cls(**values)
                 settings.validate()
                 return settings
@@ -122,13 +138,20 @@ class Settings:
         self._validate_aliases("Project folder", self.project_folders)
         for name in (
             "startup_enabled",
+            "start_in_tray",
             "voice_enabled",
             "wake_word_enabled",
+            "nim_enabled",
+            "nim_cloud_consent",
             "auto_approve_state_changes",
             "confirm_state_changes",
         ):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{name} must be a boolean.")
+        self._validate_string("nim_model", self.nim_model)
+        if self.nim_model not in SUPPORTED_NIM_MODELS:
+            raise ValueError(f"Unsupported NVIDIA NIM model: {self.nim_model!r}.")
+        self._validate_integer("nim_timeout_seconds", self.nim_timeout_seconds, 1, 300)
         self._validate_string("whisper_model", self.whisper_model)
         if self.whisper_model not in {"tiny.en", "base.en", "small.en"}:
             raise ValueError("Unsupported Whisper model.")

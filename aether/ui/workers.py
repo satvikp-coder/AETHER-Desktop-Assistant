@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import threading
 from collections.abc import Callable
@@ -18,7 +19,7 @@ _LOGGER = logging.getLogger(__name__)
 class AgentRunner(Protocol):
     """The small portion of the agent API used by the UI."""
 
-    def run(self, text: str) -> str:
+    def run(self, text: str, cancellation: Callable[[], bool] | None = None) -> str:
         """Execute one prompt and return its final response."""
 
 
@@ -79,7 +80,11 @@ class AgentWorker(QThread):
                 self.run_cancelled.emit()
                 return
             agent = self._agent_factory(self.request_confirmation, self._emit_event)
-            response = agent.run(self._text)
+            run_method = agent.run
+            if "cancellation" in inspect.signature(run_method).parameters:
+                response = run_method(self._text, cancellation=self._cancelled.is_set)
+            else:
+                response = run_method(self._text)
             if self._cancelled.is_set():
                 self.run_cancelled.emit()
             else:

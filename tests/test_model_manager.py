@@ -219,6 +219,48 @@ def test_generate_tool_call_uses_and_validates_json_schema() -> None:
     assert response_format["schema"]["anyOf"][0]["properties"]["name"]["const"] == "open_folder"
 
 
+def test_progress_bar_survives_windowed_none_standard_streams() -> None:
+    manager = ModelManager(Settings(), on_progress=lambda update: None, hardware=HardwareInfo(8, 6, 4))
+    progress_type = manager._progress_tqdm_class("model.gguf")
+    assert progress_type is not None
+    import sys
+
+    stdout, stderr = sys.stdout, sys.stderr
+    try:
+        sys.stdout = None
+        sys.stderr = None
+        progress = progress_type(total=10, file=None)
+        progress.update(5)
+        progress.close()
+    finally:
+        sys.stdout, sys.stderr = stdout, stderr
+
+    assert progress.n == 5
+
+
+def test_invalid_primary_gguf_cache_is_quarantined_and_redownloaded(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AETHER_DATA_DIR", str(tmp_path))
+    manager = ModelManager(Settings(), hardware=HardwareInfo(8, 6, 4))
+    target = manager._model_directory / manager.selection.filename
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"x")
+    hub = ModuleType("huggingface_hub")
+
+    def fake_download(*, local_dir, filename: str, **kwargs):
+        path = local_dir / filename
+        path.write_bytes(b"GGUF-valid-download")
+        return str(path)
+
+    hub.hf_hub_download = fake_download
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+
+    assert manager.ensure_model() == target
+    assert target.read_bytes().startswith(b"GGUF")
+    assert target.with_name(f"{target.name}.corrupt").read_bytes() == b"x"
+
+
 def test_pro_model_downloads_all_gguf_shards_and_returns_first(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

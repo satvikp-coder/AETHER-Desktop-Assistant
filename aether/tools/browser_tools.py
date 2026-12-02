@@ -8,18 +8,21 @@ operation actually needs a CDP connection.
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import logging
 import os
 import re
 import shutil
-import socket
 import subprocess
+import tempfile
+import threading
 import time
 import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -27,6 +30,7 @@ from email.utils import getaddresses
 from pathlib import Path
 from typing import Any
 
+from aether.core.config import app_data_dir
 from aether.core.contracts import RiskLevel, ToolContext, ToolResult
 from aether.core.registry import ToolRegistry, object_schema
 
@@ -35,7 +39,12 @@ _CHROME_USER_DATA_RELATIVE = Path("Google") / "Chrome" / "User Data"
 _GMAIL_URL = "https://mail.google.com/mail/u/0/#inbox"
 _PAGE_TIMEOUT_MS = 30_000
 _SELECTOR_TIMEOUT_MS = 15_000
-_PROFILE_MATCH_THRESHOLD = 78.0
+_NODE_VERSION = "22.16.0"
+_NODE_ZIP_NAME = f"node-v{_NODE_VERSION}-win-x64.zip"
+_NODE_DOWNLOAD_URL = f"https://nodejs.org/dist/v{_NODE_VERSION}/{_NODE_ZIP_NAME}"
+_NODE_ZIP_SHA256 = "21c2d9735c80b8f86dab19305aa6a9f6f59bbc808f68de3eef09d5832e3bfbbd"
+_NODE_LOCK = threading.Lock()
+_PROFILE_MATCH_THRESHOLD = 88.0
 _PROFILE_AMBIGUITY_GAP = 5.0
 _LOGGER = logging.getLogger(__name__)
 
@@ -147,6 +156,12 @@ def _profile_match_score(query: str, candidate: str) -> float:
 
     folded_query = _normalized_profile_text(query)
     folded_candidate = _normalized_profile_text(candidate)
+    folded_query = " ".join(
+        word for word in folded_query.split() if word not in {"chrome", "profile", "account"}
+    )
+    folded_candidate = " ".join(
+        word for word in folded_candidate.split() if word not in {"chrome", "profile", "account"}
+    )
     if not folded_query or not folded_candidate:
         return 0.0
     if folded_query == folded_candidate:
@@ -156,14 +171,10 @@ def _profile_match_score(query: str, candidate: str) -> float:
 
         return max(
             float(fuzz.ratio(folded_query, folded_candidate)),
-            float(fuzz.token_set_ratio(folded_query, folded_candidate)),
-            float(fuzz.partial_ratio(folded_query, folded_candidate)) * 0.98,
+            float(fuzz.token_sort_ratio(folded_query, folded_candidate)),
         )
     except (ImportError, ModuleNotFoundError):
-        ratio = difflib.SequenceMatcher(None, folded_query, folded_candidate).ratio() * 100.0
-        if folded_query in folded_candidate or folded_candidate in folded_query:
-            return min(98.0, ratio + 25.0)
-        return ratio
+        return difflib.SequenceMatcher(None, folded_query, folded_candidate).ratio() * 100.0
 
 
 def _profile_description(profile: ChromeProfile) -> str:
@@ -208,6 +219,11 @@ def _resolve_profile(name: str, aliases: dict[str, str] | None = None) -> Chrome
     if exact:
         profile = exact[0]
     else:
+        if len(folded) < 4:
+            raise BrowserError(
+                f"Chrome profile query {name!r} is too short for safe fuzzy matching. "
+                "Use an exact display name, directory, or email address."
+            )
         ranked = sorted(
             (
                 (
@@ -318,7 +334,74 @@ def open_chrome(context: ToolContext, profile: str, url: str) -> ToolResult:
         return ToolResult.failure(f"Could not open Chrome: {exc}")
 
 
+def _system_node_executable() -> Path | None:
+    for candidate in (shutil.which("node.exe"), shutil.which("node")):
+        if candidate and Path(candidate).is_file():
+            return Path(candidate).resolve()
+    for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+        base = os.environ.get(variable)
+        if base:
+            standard = Path(base) / "nodejs" / "node.exe"
+            if standard.is_file():
+                return standard.resolve()
+    return None
+
+
+def _download_node_executable(target: Path) -> None:
+    """Install only Node, not a duplicate Chromium, with a pinned SHA-256."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    with tempfile.NamedTemporaryFile(prefix="node-", suffix=".zip", dir=target.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            request = urllib.request.Request(_NODE_DOWNLOAD_URL, headers={"User-Agent": "AETHER/1.1"})
+            with urllib.request.urlopen(request, timeout=60) as response:
+                while chunk := response.read(1024 * 1024):
+                    stream.write(chunk)
+                    digest.update(chunk)
+                    if stream.tell() > 64 * 1024 * 1024:
+                        raise BrowserError("The Node.js archive exceeded the 64 MiB safety limit.")
+            stream.flush()
+            os.fsync(stream.fileno())
+        finally:
+            stream.close()
+    try:
+        if digest.hexdigest() != _NODE_ZIP_SHA256:
+            raise BrowserError("The downloaded Node.js archive failed SHA-256 verification.")
+        with zipfile.ZipFile(temporary) as archive:
+            member = f"node-v{_NODE_VERSION}-win-x64/node.exe"
+            with archive.open(member) as source:
+                data = source.read(128 * 1024 * 1024 + 1)
+        if len(data) > 128 * 1024 * 1024:
+            raise BrowserError("The extracted Node.js executable exceeded the safety limit.")
+        staged = target.with_suffix(".download")
+        staged.write_bytes(data)
+        os.replace(staged, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _ensure_playwright_node() -> None:
+    """Use installed Node or fetch it once; the installer stays lightweight."""
+    system_node = _system_node_executable()
+    if system_node is not None:
+        os.environ["PLAYWRIGHT_NODEJS_PATH"] = str(system_node)
+        return
+    cached = app_data_dir() / "runtime" / f"node-v{_NODE_VERSION}" / "node.exe"
+    with _NODE_LOCK:
+        if not cached.is_file() or cached.stat().st_size == 0:
+            try:
+                _download_node_executable(cached)
+            except Exception as exc:
+                raise AutomationUnavailable(
+                    f"Playwright requires Node.js. Install Node.js 22+ or allow the verified "
+                    f"one-time download from {_NODE_DOWNLOAD_URL}: {exc}"
+                ) from exc
+    os.environ["PLAYWRIGHT_NODEJS_PATH"] = str(cached)
+
+
 def _load_playwright() -> Any:
+    _ensure_playwright_node()
     try:
         from playwright.sync_api import sync_playwright
     except (ImportError, ModuleNotFoundError) as exc:
@@ -328,47 +411,87 @@ def _load_playwright() -> Any:
     return sync_playwright
 
 
-def _available_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        listener.bind(("127.0.0.1", 0))
-        return int(listener.getsockname()[1])
+def _automation_user_data_dir(profile: ChromeProfile) -> Path:
+    """Use a non-default data directory accepted by Chrome 136+ CDP policy."""
+    safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "-", profile.directory).strip(".-") or "Default"
+    return app_data_dir() / "ChromeAutomation" / safe_name
 
 
-def _wait_for_cdp(port: int, process: subprocess.Popen[bytes], timeout: float = 20.0) -> None:
-    deadline = time.monotonic() + timeout
+def _devtools_port_file(data_dir: Path) -> Path:
+    return data_dir / "DevToolsActivePort"
+
+
+def _read_devtools_port(path: Path) -> int | None:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        port = int(lines[0].strip())
+        return port if 1 <= port <= 65535 else None
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _validate_cdp_endpoint(port: int) -> None:
     endpoint = f"http://127.0.0.1:{port}/json/version"
-    last_error = "the debugging endpoint did not respond"
+    with urllib.request.urlopen(endpoint, timeout=1.0) as response:
+        if response.status != 200:
+            raise AutomationUnavailable("The Chrome debugging endpoint returned an unexpected status.")
+        payload = json.loads(response.read(64 * 1024).decode("utf-8"))
+    if not isinstance(payload, dict) or "Chrome" not in str(payload.get("Browser", "")):
+        raise AutomationUnavailable("The debugging endpoint is not a supported Chrome instance.")
+    websocket = str(payload.get("webSocketDebuggerUrl", ""))
+    parsed = urllib.parse.urlsplit(websocket)
+    if parsed.scheme != "ws" or parsed.hostname not in {"127.0.0.1", "localhost"} or parsed.port != port:
+        raise AutomationUnavailable("The Chrome debugging WebSocket failed loopback identity validation.")
+
+
+def _wait_for_cdp(data_dir: Path, process: subprocess.Popen[bytes], timeout: float = 20.0) -> int:
+    deadline = time.monotonic() + timeout
+    port_file = _devtools_port_file(data_dir)
+    try:
+        initial_signature = port_file.stat().st_mtime_ns
+    except OSError:
+        initial_signature = None
+    last_error = "DevToolsActivePort was not created"
     while time.monotonic() < deadline:
-        if process.poll() is not None:
-            raise AutomationUnavailable(
-                "Chrome exited before enabling CDP. Close other Chrome windows using this profile and try again."
-            )
         try:
-            with urllib.request.urlopen(endpoint, timeout=0.75) as response:
-                if response.status == 200:
-                    return
-        except (OSError, urllib.error.URLError) as exc:
+            signature = port_file.stat().st_mtime_ns
+            port = _read_devtools_port(port_file)
+            # A running automation instance can be reused when a second Chrome
+            # launcher exits. A new instance must update the port file first.
+            if port is not None and (signature != initial_signature or process.poll() is not None):
+                _validate_cdp_endpoint(port)
+                return port
+        except (OSError, urllib.error.URLError, ValueError, json.JSONDecodeError, AutomationUnavailable) as exc:
             last_error = str(exc)
         time.sleep(0.15)
-    raise AutomationUnavailable(f"Chrome did not expose its CDP endpoint within 20 seconds ({last_error}).")
+    raise AutomationUnavailable(
+        f"Chrome did not expose a verified CDP endpoint within 20 seconds ({last_error}). "
+        f"Close Chrome windows using {data_dir} and retry."
+    )
 
 
 @contextmanager
 def _cdp_browser(profile_name: str, aliases: dict[str, str] | None = None) -> Iterator[tuple[Any, ChromeProfile]]:
-    """Launch an automation-specific Chrome window using the real user profile."""
+    """Launch or reuse an isolated Chrome automation profile with verified CDP.
+
+    Chrome 136+ intentionally rejects debugging on its default data directory.
+    AETHER therefore uses a dedicated profile; Gmail sign-in is separate and is
+    never copied from the user's everyday Chrome profile.
+    """
 
     sync_playwright = _load_playwright()
     profile = _resolve_profile(profile_name, aliases)
     executable = find_chrome_executable()
     if executable is None:
         raise AutomationUnavailable("Google Chrome was not found.")
-    port = _available_port()
+    data_dir = _automation_user_data_dir(profile)
+    data_dir.mkdir(parents=True, exist_ok=True)
     arguments = [
         str(executable),
-        f"--remote-debugging-port={port}",
+        "--remote-debugging-port=0",
         "--remote-debugging-address=127.0.0.1",
-        f"--user-data-dir={_chrome_user_data_dir()}",
-        f"--profile-directory={profile.directory}",
+        f"--user-data-dir={data_dir}",
+        "--profile-directory=Default",
         "--no-first-run",
         "--no-default-browser-check",
         "about:blank",
@@ -382,20 +505,27 @@ def _cdp_browser(profile_name: str, aliases: dict[str, str] | None = None) -> It
         creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
     )
     browser: Any = None
+    owns_browser = False
     try:
-        _wait_for_cdp(port, process)
+        port = _wait_for_cdp(data_dir, process)
+        owns_browser = process.poll() is None
         with sync_playwright() as playwright:
-            try:
-                browser = playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=_PAGE_TIMEOUT_MS)
-                yield browser, profile
-            finally:
-                if browser is not None:
-                    try:
-                        browser.close()
-                    except Exception:
-                        _LOGGER.debug("Chrome CDP browser close failed during cleanup.", exc_info=True)
+            browser = playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=_PAGE_TIMEOUT_MS)
+            yield browser, profile
+    except AutomationUnavailable:
+        raise
+    except Exception as exc:
+        raise AutomationUnavailable(
+            f"Could not automate the dedicated Chrome profile at {data_dir}: {exc}. "
+            "For Gmail, sign in manually in that Chrome window and retry; your everyday Chrome account is not copied."
+        ) from exc
     finally:
-        if process.poll() is None:
+        if browser is not None and owns_browser:
+            try:
+                browser.close()
+            except Exception:
+                _LOGGER.debug("Chrome CDP browser close failed during cleanup.", exc_info=True)
+        if owns_browser and process.poll() is None:
             try:
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:

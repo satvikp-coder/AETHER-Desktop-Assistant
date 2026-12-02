@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from aether.core.agent import Agent, _fallback_calls
+from aether.core.agent import Agent, AgentCancelled, _fallback_calls
 from aether.core.config import Settings
 from aether.core.contracts import ApprovalRequest, RiskLevel, ToolContext, ToolResult
 from aether.core.model_manager import ModelResponse, ToolCall
@@ -316,6 +316,25 @@ def test_tool_exception_is_reported_without_crashing_agent() -> None:
     result = json.loads(model.requests[1][0][-1]["content"])
     assert result["error"] == "tool_exception"
     assert "RuntimeError: synthetic failure" in result["message"]
+
+
+def test_cancellation_after_inference_prevents_all_pending_tool_calls() -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    cancelled = False
+    registry = registry_with_recorder(calls)
+
+    class CancellingModel:
+        def complete(self, messages, tools=None):
+            nonlocal cancelled
+            cancelled = True
+            return native_call("destroy", {"path": "must-not-run.txt"})
+
+    agent = Agent(CancellingModel(), registry, Settings())
+
+    with pytest.raises(AgentCancelled):
+        agent.run("delete", cancellation=lambda: cancelled)
+
+    assert calls == []
 
 
 def test_step_limit_stops_model_and_tool_execution() -> None:

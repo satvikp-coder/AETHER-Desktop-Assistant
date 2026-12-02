@@ -48,6 +48,26 @@ def test_settings_round_trip_preserves_every_field(tmp_path: Path) -> None:
     assert not list(path.parent.glob("settings-*.json"))
 
 
+def test_fresh_defaults_enable_voice_and_super_nim_but_not_cloud_consent() -> None:
+    settings = Settings()
+
+    assert settings.voice_enabled is True
+    assert settings.wake_word_enabled is True
+    assert settings.nim_model == "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    assert settings.nim_cloud_consent is False
+
+
+def test_legacy_config_does_not_enable_microphone_features(tmp_path: Path) -> None:
+    path = tmp_path / "legacy.json"
+    path.write_text(json.dumps({"model_context": 4096}), encoding="utf-8")
+
+    settings = Settings.load(path)
+
+    assert settings.voice_enabled is False
+    assert settings.wake_word_enabled is False
+    assert settings.nim_cloud_consent is False
+
+
 def test_load_ignores_unknown_fields_without_losing_known_values(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     path.write_text(

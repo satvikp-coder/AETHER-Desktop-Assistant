@@ -101,12 +101,15 @@ class OnboardingDialog(QDialog):
         layout.setContentsMargins(26, 24, 26, 22)
         layout.setSpacing(14)
 
-        title = QLabel("Your private local assistant")
-        title.setFont(QFont("Segoe UI", 19, QFont.Weight.DemiBold))
+        eyebrow = QLabel("WELCOME TO AETHER")
+        eyebrow.setObjectName("muted")
+        layout.addWidget(eyebrow)
+        title = QLabel("Your local-first personal assistant")
+        title.setFont(QFont("Segoe UI", 20, QFont.Weight.DemiBold))
         layout.addWidget(title)
         introduction = QLabel(
-            "AETHER runs commands through a language model on this device. "
-            "Review the initial setup before model preparation begins."
+            "AETHER runs commands through a language model on this device, with voice and "
+            "Alt+Space available in the background. Review the initial setup before preparation begins."
         )
         introduction.setObjectName("muted")
         introduction.setWordWrap(True)
@@ -140,7 +143,15 @@ class OnboardingDialog(QDialog):
             self.startup_enabled.setToolTip("Automatic sign-in startup is currently supported only on Windows.")
         layout.addWidget(self.startup_enabled)
 
-        privacy = QLabel("You can change the model, voice, aliases, and startup option later in Settings.")
+        background_note = QLabel(
+            "After Continue, AETHER starts in the system tray. Model preparation, voice, and the "
+            "global hotkey keep running while the palette is hidden. Optional NVIDIA NIM cloud "
+            "fallback is off until you grant explicit consent in Settings."
+        )
+        background_note.setObjectName("muted")
+        background_note.setWordWrap(True)
+        layout.addWidget(background_note)
+        privacy = QLabel("You can change the model, voice, cloud fallback, aliases, and startup option later in Settings.")
         privacy.setObjectName("muted")
         privacy.setWordWrap(True)
         layout.addWidget(privacy)

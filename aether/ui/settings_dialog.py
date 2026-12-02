@@ -26,16 +26,23 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from aether.core.config import Settings
+from aether.core.config import DEFAULT_NIM_MODEL, Settings
 
 _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 _RUN_VALUE = "AETHER"
+_NIM_MODELS = (
+    ("Lightning 30B", "nvidia/nemotron-3.5-lightning-30b-a3b"),
+    ("Super VL 120B", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+    ("Ultra 550B", "nvidia/nemotron-3-ultra-550b-a55b"),
+)
+_DEFAULT_NIM_MODEL = DEFAULT_NIM_MODEL
 
 
 def _startup_command() -> str:
@@ -170,6 +177,7 @@ class SettingsDialog(QDialog):
     def __init__(self, settings: Settings, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._settings = settings
+        self._clear_nim_key = False
         self.setWindowTitle("AETHER Settings")
         self.setModal(True)
         self.setMinimumWidth(680)
@@ -180,11 +188,14 @@ class SettingsDialog(QDialog):
             QLabel { color: #e8edf8; }
             QLabel#muted { color: #8d99af; font-size: 12px; }
             QLabel#sectionTitle { color: #aebdff; font-size: 15px; font-weight: 600; }
-            QLineEdit, QComboBox, QTableWidget {
+            QLineEdit, QComboBox, QSpinBox, QTableWidget {
                 background: #141b29; color: #e8edf8; border: 1px solid #2b3548;
                 border-radius: 7px; padding: 7px; selection-background-color: #536dfe;
             }
-            QLineEdit:focus, QComboBox:focus, QTableWidget:focus { border-color: #7188ff; }
+            QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QTableWidget:focus { border-color: #7188ff; }
+            QLabel#cloudWarning { color: #ffd2a0; background: #292117; border: 1px solid #5d4930;
+                border-radius: 8px; padding: 10px; }
+            QLabel#keyStatus { color: #a8b7d2; font-size: 11px; }
             QComboBox QAbstractItemView { background: #141b29; color: #e8edf8; }
             QTableWidget { gridline-color: #253044; alternate-background-color: #111825; padding: 0; }
             QHeaderView::section { background: #1a2333; color: #aebbd0; border: 0; padding: 7px; }
@@ -226,6 +237,61 @@ class SettingsDialog(QDialog):
         model_form.addRow(model_note)
         layout.addWidget(model_group)
 
+        nim_group = QGroupBox("NVIDIA NIM — optional cloud fallback")
+        nim_layout = QVBoxLayout(nim_group)
+        self.nim_enabled = QCheckBox("Enable NVIDIA NIM when local inference is unavailable")
+        self.nim_enabled.setChecked(bool(getattr(settings, "nim_enabled", False)))
+        nim_layout.addWidget(self.nim_enabled)
+        nim_details = QWidget()
+        nim_form = QFormLayout(nim_details)
+        nim_form.setContentsMargins(0, 0, 0, 0)
+        self.nim_model = QComboBox()
+        for label, model_id in _NIM_MODELS:
+            self.nim_model.addItem(label, model_id)
+        configured_model = str(getattr(settings, "nim_model", _DEFAULT_NIM_MODEL) or _DEFAULT_NIM_MODEL)
+        model_index = self.nim_model.findData(configured_model)
+        if model_index < 0:
+            self.nim_model.addItem(configured_model, configured_model)
+            model_index = self.nim_model.count() - 1
+        self.nim_model.setCurrentIndex(model_index)
+        nim_form.addRow("Cloud model", self.nim_model)
+        self.nim_timeout_seconds = QSpinBox()
+        self.nim_timeout_seconds.setRange(1, 300)
+        self.nim_timeout_seconds.setSuffix(" seconds")
+        self.nim_timeout_seconds.setValue(int(getattr(settings, "nim_timeout_seconds", 30)))
+        nim_form.addRow("Request timeout", self.nim_timeout_seconds)
+        self.nim_api_key = QLineEdit()
+        self.nim_api_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.nim_api_key.setPlaceholderText("Leave blank to preserve the saved key")
+        self.nim_api_key.setAccessibleName("New NVIDIA NIM API key")
+        self.nim_api_key.setClearButtonEnabled(True)
+        self.nim_api_key.textChanged.connect(self._nim_key_changed)
+        nim_form.addRow("API key", self.nim_api_key)
+        key_controls = QHBoxLayout()
+        self.nim_key_status = QLabel("Keys use the OS credential store and are never written to config.json.")
+        self.nim_key_status.setObjectName("keyStatus")
+        self.nim_key_status.setWordWrap(True)
+        key_controls.addWidget(self.nim_key_status, 1)
+        self.clear_nim_key = QPushButton("Clear saved key")
+        self.clear_nim_key.clicked.connect(self._mark_nim_key_cleared)
+        key_controls.addWidget(self.clear_nim_key)
+        nim_form.addRow(key_controls)
+        cloud_warning = QLabel(
+            "Cloud privacy: when fallback is used, prompts, model responses, and relevant tool or "
+            "document context are sent to NVIDIA-hosted NIM. Local-only mode never uses this service."
+        )
+        cloud_warning.setObjectName("cloudWarning")
+        cloud_warning.setWordWrap(True)
+        nim_form.addRow(cloud_warning)
+        self.nim_cloud_consent = QCheckBox(
+            "I explicitly consent to sending prompts and relevant tool context to NVIDIA NIM for cloud fallback."
+        )
+        self.nim_cloud_consent.setChecked(bool(getattr(settings, "nim_cloud_consent", False)))
+        nim_form.addRow(self.nim_cloud_consent)
+        nim_layout.addWidget(nim_details)
+        nim_details.setToolTip("These controls may be configured before enabling fallback; only consent and a saved key permit cloud use.")
+        layout.addWidget(nim_group)
+
         voice_group = QGroupBox("Voice and activation")
         voice_layout = QVBoxLayout(voice_group)
         whisper_row = QFormLayout()
@@ -242,9 +308,18 @@ class SettingsDialog(QDialog):
         self.voice_enabled.toggled.connect(self.wake_word_enabled.setEnabled)
         self.startup_enabled = QCheckBox("Launch AETHER when I sign in to Windows")
         self.startup_enabled.setChecked(settings.startup_enabled)
+        self.start_in_tray = QCheckBox("Start in system tray")
+        tray_setting_available = "start_in_tray" in {item.name for item in fields(Settings)}
+        self.start_in_tray.setChecked(bool(getattr(settings, "start_in_tray", True)))
+        self.start_in_tray.setEnabled(tray_setting_available)
+        if not tray_setting_available:
+            self.start_in_tray.setToolTip("Background startup is always enabled in this version.")
+        else:
+            self.start_in_tray.setToolTip("Model, voice, and Alt+Space remain active while the palette is hidden.")
         voice_layout.addWidget(self.voice_enabled)
         voice_layout.addWidget(self.wake_word_enabled)
         voice_layout.addWidget(self.startup_enabled)
+        voice_layout.addWidget(self.start_in_tray)
         layout.addWidget(voice_group)
 
         self.project_editor = AliasEditor(
@@ -273,10 +348,45 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
 
+    def _nim_key_changed(self, text: str) -> None:
+        if text:
+            self._clear_nim_key = False
+            self.nim_key_status.setText("A new key will be saved securely when you select Save.")
+
+    def _mark_nim_key_cleared(self) -> None:
+        self.nim_api_key.clear()
+        self._clear_nim_key = True
+        self.nim_key_status.setText("The saved key will be cleared when you select Save.")
+
+    def _persist_nim_credentials(self) -> None:
+        """The key never enters Settings, JSON, logs, or the settings_saved signal."""
+        key = self.nim_api_key.text().strip()
+        if not key and not self._clear_nim_key:
+            return
+        from aether.core import credentials
+
+        if key:
+            save = getattr(credentials, "save_nim_api_key", None)
+            if not callable(save):
+                save = credentials.save_nvidia_api_key
+            save(key)
+            self.nim_api_key.clear()
+            self._clear_nim_key = False
+            return
+        if self._clear_nim_key:
+            delete = getattr(credentials, "delete_nim_api_key", None)
+            if not callable(delete):
+                delete = getattr(credentials, "delete_nvidia_api_key", None)
+            if not callable(delete):
+                delete = getattr(credentials, "clear_nim_api_key", None)
+            if not callable(delete):
+                raise RuntimeError("This credential store does not provide a Clear saved key operation.")
+            delete()
+            self._clear_nim_key = False
+
     def accept(self) -> None:
         try:
-            candidate = replace(
-                self._settings,
+            values = dict(
                 model_repo=self.model_repo.text().strip() or None,
                 model_filename=self.model_filename.text().strip() or None,
                 whisper_model=self.whisper_model.currentText(),
@@ -285,11 +395,24 @@ class SettingsDialog(QDialog):
                 startup_enabled=self.startup_enabled.isChecked(),
                 project_folders=self.project_editor.aliases(),
                 chrome_profile_aliases=self.chrome_editor.aliases(),
+                nim_enabled=self.nim_enabled.isChecked(),
+                nim_model=self.nim_model.currentData(),
+                nim_timeout_seconds=self.nim_timeout_seconds.value(),
+                nim_cloud_consent=self.nim_cloud_consent.isChecked(),
+            )
+            setting_names = {item.name for item in fields(Settings)}
+            if "start_in_tray" in setting_names:
+                values["start_in_tray"] = self.start_in_tray.isChecked()
+            # Forward-compatible with cores before/after NIM fields were added.
+            candidate = replace(
+                self._settings,
+                **{name: value for name, value in values.items() if name in setting_names},
             )
             candidate.validate()
             previous_startup = self._settings.startup_enabled
             apply_startup_setting(candidate.startup_enabled)
             try:
+                self._persist_nim_credentials()
                 candidate.save()
             except Exception as save_exc:
                 try:
@@ -303,7 +426,7 @@ class SettingsDialog(QDialog):
             for item in fields(Settings):
                 setattr(self._settings, item.name, getattr(candidate, item.name))
             self.settings_saved.emit(self._settings)
-        except (OSError, ValueError, TypeError) as exc:
+        except (ImportError, OSError, RuntimeError, ValueError, TypeError) as exc:
             QMessageBox.critical(self, "Could not save settings", str(exc))
             return
         super().accept()

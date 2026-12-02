@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from aether.core.config import Settings
@@ -25,7 +26,8 @@ def save_widget(widget, path: Path) -> None:  # type: ignore[no-untyped-def]
     # The Windows QPA plugin loads real system fonts even when widgets are not
     # shown on screen; the offscreen plugin has no fonts and renders tofu boxes.
     widget.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
-    widget.show()
+    if not widget.isVisible():
+        widget.show()
     QApplication.processEvents()
     image = widget.grab()
     if image.isNull() or image.width() < 600 or image.height() < 400:
@@ -47,6 +49,16 @@ def main() -> int:
     window.append_message("tool", "get_system_health [READ_ONLY]")
     window.append_message("success", "System health snapshot captured with 1 fixed disk.")
     window.append_message("assistant", "I found safe temporary files and important downloads for your review.")
+    # Capture the real opening transition only after its opacity and geometry
+    # have settled, so the documentation image is polished and deterministic.
+    window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+    window.show_palette()
+    QTest.qWait(550)
+    window.finish_animations()
+    # Disabled opacity effects are visually identical at 1.0 and avoid a
+    # Windows WA_DontShowOnScreen grab bug that otherwise yields a black PNG.
+    window._opacity_effect.setEnabled(False)
+    QApplication.processEvents()
     save_widget(window, OUTPUT / "aether-palette.png")
 
     request = ApprovalRequest(

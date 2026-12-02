@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import os
 import sys
 from collections.abc import Callable
 from dataclasses import replace
@@ -21,6 +22,20 @@ from aether.ui.main_window import MainWindow, ModelManagerView, VoiceView
 from aether.ui.onboarding import OnboardingDialog, mark_first_run_complete, should_show_onboarding
 from aether.ui.settings_dialog import apply_startup_setting
 from aether.ui.workers import AgentRunner, GlobalHotkey
+
+# Windowed PyInstaller starts with stdout/stderr set to None. Keep replacement
+# handles alive for the whole process so native libraries and print/tqdm writes
+# always have a valid text stream, including writes outside model downloads.
+_NULL_STANDARD_STREAMS: list[Any] = []
+
+
+def _ensure_standard_streams() -> None:
+    for stream_name in ("stdout", "stderr"):
+        if getattr(sys, stream_name) is not None:
+            continue
+        stream = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 - process-lifetime handle
+        _NULL_STANDARD_STREAMS.append(stream)
+        setattr(sys, stream_name, stream)
 
 
 class VoiceSignals(QObject):
@@ -41,15 +56,22 @@ class VoiceService(VoiceView, Protocol):
         """Release all voice resources."""
 
 
-class ModelManagerAdapter:
+class ModelManagerAdapter(QObject):
     """Bridge both the UI prepare contract and the built-in model manager.
 
     The core model manager exposes ensure_model/load and emits DownloadProgress
     objects. The UI contract exposes prepare(message, percentage). Keeping this
     adapter here lets either core implementation run without GUI-side downloads.
+    Local and cloud preparation never performs inference or a cloud request.
     """
 
+    runtime_event = Signal(str, str)
+
     def __init__(self, manager_type: Any, settings: Settings) -> None:
+        super().__init__()
+        self._settings = settings
+        self.last_preparation_used_cloud = False
+        self.cloud_backup_configured = False
         self._progress: Callable[[str, int | None], None] | None = None
         try:
             supports_progress = "on_progress" in inspect.signature(manager_type).parameters
@@ -79,27 +101,81 @@ class ModelManagerAdapter:
         self._progress(message, percentage)
 
     def prepare(self, progress: Callable[[str, int | None], None] | None = None) -> object:
-        direct_prepare = getattr(self._manager, "prepare", None)
-        if callable(direct_prepare):
-            return direct_prepare(progress=progress)
+        from aether.core.resilient_model import ResilientModel
+
+        self.last_preparation_used_cloud = False
+        self.cloud_backup_configured = False
         self._progress = progress
         try:
-            if progress is not None:
-                progress("Checking the local model cache…", 0)
-            ensure_model = getattr(self._manager, "ensure_model", None)
-            if callable(ensure_model):
-                ensure_model()
-            if progress is not None:
-                progress("Loading the local inference runtime…", 94)
-            load = getattr(self._manager, "load", None)
-            if callable(load):
-                load()
+            try:
+                direct_prepare = getattr(self._manager, "prepare", None)
+                if callable(direct_prepare):
+                    local_model = direct_prepare(progress=progress)
+                else:
+                    if progress is not None:
+                        progress("Checking the local model cache…", 0)
+                    ensure_model = getattr(self._manager, "ensure_model", None)
+                    if callable(ensure_model):
+                        ensure_model()
+                    if progress is not None:
+                        progress("Loading the local inference runtime…", 94)
+                    load = getattr(self._manager, "load", None)
+                    if callable(load):
+                        load()
+                    # Agent consumes the manager's complete() API in this core version.
+                    local_model = self._manager
+            except Exception as local_error:
+                if not getattr(self._settings, "nim_enabled", False):
+                    raise RuntimeError(
+                        f"{local_error} Local model preparation failed. Retry after checking the model "
+                        "cache/runtime, or enable NVIDIA NIM fallback in Settings."
+                    ) from local_error
+                if not getattr(self._settings, "nim_cloud_consent", False):
+                    raise RuntimeError(
+                        f"{local_error} Local model preparation failed. Retry, or grant explicit NVIDIA "
+                        "NIM cloud consent and save an API key in Settings."
+                    ) from local_error
+                try:
+                    cloud_model = ResilientModel.create_nim_primary(self._settings)
+                except Exception as cloud_error:
+                    raise RuntimeError(
+                        f"{local_error} Cloud fallback is not ready: {cloud_error} "
+                        "Use Settings to save a valid NVIDIA API key, then Retry."
+                    ) from local_error
+                self.last_preparation_used_cloud = True
+                if progress is not None:
+                    progress(
+                        "Local model unavailable; NVIDIA NIM cloud fallback ready — "
+                        "prompts and relevant tool context will leave this device.",
+                        100,
+                    )
+                return cloud_model
+
             if progress is not None:
                 progress("Local model ready", 100)
-            # Agent consumes the manager's complete() API in this core version.
-            return self._manager
+            self.cloud_backup_configured = self._cloud_backup_available()
+            if isinstance(local_model, ResilientModel):
+                return local_model
+            return ResilientModel(
+                local_model,
+                self._settings,
+                event_handler=self.runtime_event.emit,
+            )
         finally:
             self._progress = None
+
+    def _cloud_backup_available(self) -> bool:
+        if not (
+            getattr(self._settings, "nim_enabled", False)
+            and getattr(self._settings, "nim_cloud_consent", False)
+        ):
+            return False
+        try:
+            from aether.core.credentials import get_nvidia_api_key
+
+            return bool(get_nvidia_api_key())
+        except Exception:
+            return False
 
     def selection_description(self) -> str:
         direct_description = getattr(self._manager, "selection_description", None)
@@ -139,11 +215,15 @@ class AetherController(QObject):
         self._quitting = False
         self._cleaned = False
         self._model_signature = self._current_model_signature()
+        self._nim_signature = self._current_nim_signature()
         self._selected_chrome_profile: str | None = None
         self._chrome_profile_alias = "aether_selected"
 
         self.window = MainWindow(settings, model_manager, self._create_agent)
         self.window.settings_saved.connect(self._settings_saved)
+        runtime_event = getattr(model_manager, "runtime_event", None)
+        if runtime_event is not None:
+            runtime_event.connect(self.window.handle_model_event)
         self.voice_signals = VoiceSignals(self)
         self.voice_signals.text_received.connect(self.window.handle_voice_text)
         self.voice_signals.status_received.connect(self.window.handle_voice_event)
@@ -207,6 +287,10 @@ class AetherController(QObject):
         health_action.triggered.connect(self._run_health_scan)
         menu.addAction(health_action)
         menu.addSeparator()
+        retry_action = QAction("Retry model preparation", menu)
+        retry_action.setToolTip("Retry locally, or prepare consented NVIDIA NIM fallback")
+        retry_action.triggered.connect(self.window.start_model_preparation)
+        menu.addAction(retry_action)
         settings_action = QAction("Settings…", menu)
         settings_action.triggered.connect(self._open_settings)
         menu.addAction(settings_action)
@@ -285,9 +369,13 @@ class AetherController(QObject):
         hotkey_error = self.hotkey.start()
         if hotkey_error:
             self.window.log_message("warning", hotkey_error)
-        self.window.start()
+        start_in_tray = (
+            bool(getattr(self.settings, "start_in_tray", True))
+            and QSystemTrayIcon.isSystemTrayAvailable()
+        )
+        self.window.start(start_in_tray=start_in_tray)
         self._restart_voice()
-        QTimer.singleShot(1200, self._announce_tray)
+        QTimer.singleShot(1400, self._announce_tray)
 
     def _announce_tray(self) -> None:
         if self._quitting or not self.tray.isVisible() or not QSystemTrayIcon.supportsMessages():
@@ -318,9 +406,18 @@ class AetherController(QObject):
             self.settings.model_threads,
         )
 
+    def _current_nim_signature(self) -> tuple[bool, str, int, bool]:
+        return (
+            bool(getattr(self.settings, "nim_enabled", False)),
+            str(getattr(self.settings, "nim_model", "")),
+            int(getattr(self.settings, "nim_timeout_seconds", 30)),
+            bool(getattr(self.settings, "nim_cloud_consent", False)),
+        )
+
     def _settings_saved(self, settings_object: object) -> None:
         if not isinstance(settings_object, Settings):
             return
+        nim_changed = self._nim_signature != self._current_nim_signature()
         self.settings = settings_object
         self.window.apply_settings(settings_object)
         self.hotkey.stop()
@@ -331,11 +428,20 @@ class AetherController(QObject):
             self.window.log_message("warning", hotkey_error)
         self._restart_voice()
         self.window.log_message("success", f"Settings saved to {default_config_path()}")
-        if self._model_signature != self._current_model_signature():
+        local_model_changed = self._model_signature != self._current_model_signature()
+        if local_model_changed:
             self.window.log_message(
                 "warning",
                 "Model configuration changed. Restart AETHER to prepare the newly selected model safely.",
             )
+        if nim_changed:
+            self._nim_signature = self._current_nim_signature()
+            self.window.log_message(
+                "status",
+                "NVIDIA NIM configuration updated; refreshing model resilience without a cloud request.",
+            )
+        if not local_model_changed and (nim_changed or not self.window.input.isEnabled()):
+            self.window.start_model_preparation()
 
     def _restart_voice(self) -> None:
         self._shutdown_voice()
@@ -352,8 +458,20 @@ class AetherController(QObject):
             self._voice = voice
             self.window.set_voice(voice)
             if self.settings.wake_word_enabled:
-                voice.start_wake_listener()
-            self.window.log_message("voice", "Voice services are ready.")
+                try:
+                    voice.start_wake_listener()
+                except (ImportError, ModuleNotFoundError, OSError) as exc:
+                    # STT/microphone extras are optional and lazy. Keep the same
+                    # pipeline alive for spoken replies and the global hotkey.
+                    self.window.log_message(
+                        "warning",
+                        f"Wake-word speech recognition is unavailable: {exc}. "
+                        "Spoken replies remain enabled through the TTS fallback chain.",
+                    )
+            self.window.log_message(
+                "voice",
+                "voice ready — spoken replies are enabled; speech recognition loads on demand.",
+            )
         except (ImportError, ModuleNotFoundError) as exc:
             self._voice = None
             self.window.set_voice(None)
@@ -525,6 +643,7 @@ def _configure_logging(data_dir: Path) -> Path:
 
 def run() -> int:
     """Start one AETHER instance, returning a process exit code."""
+    _ensure_standard_streams()
     application = QApplication(sys.argv)
     application.setApplicationName("AETHER")
     application.setApplicationDisplayName("AETHER")

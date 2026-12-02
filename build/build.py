@@ -32,6 +32,7 @@ import playwright.sync_api
 import rapidocr_onnxruntime
 import screen_brightness_control
 import winsdk.windows.devices.radios
+import keyring
 from PIL import ImageGrab
 from aether.core.registry import ToolRegistry
 from aether.tools import register_all_tools
@@ -39,7 +40,7 @@ from aether.tools import register_all_tools
 registry = ToolRegistry()
 register_all_tools(registry)
 assert len(registry) == 30, f"Expected 30 built-in tools, found {len(registry)}"
-assert aether.__version__ == "1.0.0"
+assert aether.__version__ == "1.1.0"
 print(f"AETHER {aether.__version__}: imports and {len(registry)} tool registrations verified")
 """
 
@@ -163,7 +164,7 @@ def check_installer_size() -> None:
 
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--voice", action="store_true", help="Include optional faster-whisper/Piper/sounddevice runtime.")
+    parser.add_argument("--voice", action="store_true", help="Include faster-whisper, sounddevice, and SAPI voice runtime.")
     parser.add_argument("--skip-tests", action="store_true", help="Skip pytest and compile/import checks (not recommended).")
     parser.add_argument("--skip-installer", action="store_true", help="Build only dist/AETHER, even when Inno Setup is installed.")
     parser.add_argument(

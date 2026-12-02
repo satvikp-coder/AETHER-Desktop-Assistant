@@ -32,6 +32,7 @@ hiddenimports = [
     "pynput.keyboard._win32",
     "pynput.mouse._win32",
     "pyttsx3.drivers.sapi5",
+    "keyring.backends.Windows",
     "screen_brightness_control.windows",
     "winsdk.windows.devices.radios",
 ]
@@ -55,6 +56,20 @@ collect_package("llama_cpp", exclude_prefixes=("llama_cpp.server",))
 collect_package("playwright")
 collect_package("rapidocr_onnxruntime")
 
+datas = [
+    (source, destination)
+    for source, destination in datas
+    if Path(source).name.casefold() != "node.exe"
+]
+
+# Playwright drives installed Chrome through CDP. Its 95+ MiB Node executable is
+# resolved at runtime from the system or a pinned, verified one-time download.
+binaries = [
+    (source, destination)
+    for source, destination in binaries
+    if not destination.replace("\\", "/").lower().endswith("playwright/driver/node.exe")
+]
+
 # ONNX Runtime and WinRT have their own PyInstaller hooks for ordinary imports;
 # these additions retain provider DLLs and the radio projection's native files.
 binaries.extend(collect_dynamic_libs("onnxruntime"))
@@ -63,7 +78,9 @@ binaries.extend(collect_dynamic_libs("winsdk"))
 hiddenimports.extend(collect_submodules("winsdk.windows.devices.radios"))
 
 if INCLUDE_VOICE:
-    for package in ("faster_whisper", "ctranslate2", "av", "tokenizers", "kokoro_onnx", "piper", "sounddevice"):
+    # Voice builds include local STT and Windows SAPI TTS. Kokoro/Piper remain
+    # optional source-installed engines to keep the installer below 150 MiB.
+    for package in ("faster_whisper", "ctranslate2", "av", "tokenizers", "sounddevice"):
         collect_package(package)
     # sounddevice's official Windows wheel stores PortAudio in this separate
     # data-only distribution. It is installed transitively on Windows.
@@ -78,6 +95,18 @@ excludes = [
     "tensorflow",
     "jax",
     "llama_cpp.server",
+    "pytest",
+    "_pytest",
+    "mypy",
+    "ruff",
+    "build",
+    "tkinter",
+    "_tkinter",
+    "numpy.testing",
+    "numpy.f2py",
+    "PySide6.QtNetwork",
+    "kokoro_onnx",
+    "piper",
     # Qt modules unused by this Widgets-only application. PySide6-Essentials
     # already avoids the Addons distribution; these also protect custom builds.
     "PySide6.Qt3DAnimation",
@@ -127,8 +156,6 @@ if not INCLUDE_VOICE:
             "faster_whisper",
             "ctranslate2",
             "av",
-            "kokoro_onnx",
-            "piper",
             "sounddevice",
             "_sounddevice_data",
         ]
@@ -140,7 +167,7 @@ analysis = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
-    hookspath=[],
+    hookspath=[str(ROOT / "build" / "hooks")],
     hooksconfig={},
     runtime_hooks=[],
     excludes=excludes,

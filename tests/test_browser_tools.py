@@ -9,10 +9,13 @@ from aether.tools import browser_tools
 from aether.tools.browser_tools import (
     BrowserError,
     ChromeProfile,
+    _automation_user_data_dir,
     _chrome_process_arguments,
     _chrome_user_data_dir,
+    _ensure_playwright_node,
     _is_youtube_url,
     _resolve_profile,
+    _validate_cdp_endpoint,
     _validate_web_url,
     discover_chrome_profiles,
     find_chrome_executable,
@@ -250,3 +253,48 @@ def test_open_chrome_rejects_invalid_url_before_any_launch(
 
     assert not result.success
     assert "Only absolute http:// and https://" in result.message
+
+
+def test_short_or_substring_profile_queries_do_not_fuzzy_resolve_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    default = ChromeProfile("Default", "Personal", tmp_path / "Default")
+    default.path.mkdir()
+    monkeypatch.setattr(browser_tools, "discover_chrome_profiles", lambda: [default])
+
+    for query in ("d", "fault"):
+        with pytest.raises(BrowserError):
+            _resolve_profile(query, {})
+
+
+def test_automation_profile_is_isolated_and_cdp_identity_is_verified(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AETHER_DATA_DIR", str(tmp_path))
+    profile = ChromeProfile("Profile 1", "Work", tmp_path / "Profile 1")
+    data_dir = _automation_user_data_dir(profile)
+
+    assert data_dir == tmp_path / "ChromeAutomation" / "Profile-1"
+    payload = json.dumps({"Browser": "Chrome/136.0", "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/browser/abc"}).encode()
+
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, limit: int) -> bytes:
+            return payload
+
+    monkeypatch.setattr(browser_tools.urllib.request, "urlopen", lambda endpoint, timeout: Response())
+    _validate_cdp_endpoint(9222)
+
+
+def test_playwright_uses_existing_node_without_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    executable = tmp_path / "node.exe"
+    executable.write_bytes(b"not executed")
+    monkeypatch.setattr(browser_tools, "_system_node_executable", lambda: executable)
+    monkeypatch.delenv("PLAYWRIGHT_NODEJS_PATH", raising=False)
+
+    _ensure_playwright_node()
+
+    assert browser_tools.os.environ["PLAYWRIGHT_NODEJS_PATH"] == str(executable)

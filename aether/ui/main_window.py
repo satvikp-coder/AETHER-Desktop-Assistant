@@ -12,7 +12,21 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    Property,
+    QAbstractAnimation,
+    QEasingCurve,
+    QEvent,
+    QObject,
+    QParallelAnimationGroup,
+    QPoint,
+    QPropertyAnimation,
+    QRect,
+    QRectF,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QBrush,
     QCloseEvent,
@@ -25,13 +39,16 @@ from PySide6.QtGui import (
     QMouseEvent,
     QPainter,
     QPaintEvent,
+    QRadialGradient,
     QShortcut,
+    QShowEvent,
 )
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QFrame,
     QGraphicsDropShadowEffect,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -77,6 +94,74 @@ class VoiceView(Protocol):
 AgentFactoryWithModel = Callable[[object, ConfirmationHandler, EventHandler], AgentRunner]
 
 
+class StatusDot(QWidget):
+    """A single, restrained accent pulse that never restarts on log activity."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._glow = 0.35
+        self._color = QColor("#8296ff")
+        self.setFixedSize(16, 16)
+        self.setAccessibleName("Runtime status")
+        self._pulse = QPropertyAnimation(self, b"glow", self)
+        self._pulse.setDuration(1900)
+        self._pulse.setStartValue(0.18)
+        self._pulse.setKeyValueAt(0.5, 0.92)
+        self._pulse.setEndValue(0.18)
+        self._pulse.setEasingCurve(QEasingCurve.Type.InOutSine)
+        self._pulse.setLoopCount(-1)
+
+    def _get_glow(self) -> float:
+        return self._glow
+
+    def _set_glow(self, value: float) -> None:
+        self._glow = value
+        self.update()
+
+    glow = Property(float, _get_glow, _set_glow)
+
+    def set_tone(self, tone: str) -> None:
+        colors = {
+            "ready": "#73e2bd",
+            "working": "#8296ff",
+            "cloud": "#c49bff",
+            "warning": "#ffc778",
+            "error": "#ff8295",
+        }
+        self._color = QColor(colors.get(tone, colors["working"]))
+        self.update()
+
+    def showEvent(self, event: QShowEvent) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        if self._pulse.state() != QAbstractAnimation.State.Running:
+            self._pulse.start()
+
+    def hideEvent(self, event: QEvent) -> None:  # type: ignore[override]
+        self._pulse.stop()
+        super().hideEvent(event)
+
+    def shutdown(self) -> None:
+        self._pulse.stop()
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # type: ignore[override]
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        center = self.rect().center()
+        halo_color = QColor(self._color)
+        halo_color.setAlphaF(0.04 + self._glow * 0.15)
+        halo = QRadialGradient(center, 8.0)
+        halo.setColorAt(0.0, halo_color)
+        halo_color.setAlpha(0)
+        halo.setColorAt(1.0, halo_color)
+        painter.fillRect(self.rect(), halo)
+        painter.setPen(Qt.PenStyle.NoPen)
+        core = QColor(self._color)
+        core.setAlphaF(0.72 + self._glow * 0.28)
+        painter.setBrush(core)
+        painter.drawEllipse(center, 3.2 + self._glow * 0.45, 3.2 + self._glow * 0.45)
+
+
 class Waveform(QWidget):
     """A lightweight voice-level animation painted without external assets."""
 
@@ -95,12 +180,22 @@ class Waveform(QWidget):
         if self._active == active:
             return
         self._active = active
-        if active:
+        if active and self.isVisible():
             self._timer.start()
         else:
             self._timer.stop()
+        if not active:
             self._levels = [0.12] * len(self._levels)
         self.update()
+
+    def showEvent(self, event: QShowEvent) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        if self._active:
+            self._timer.start()
+
+    def hideEvent(self, event: QEvent) -> None:  # type: ignore[override]
+        self._timer.stop()
+        super().hideEvent(event)
 
     def _advance(self) -> None:
         self._phase += 0.42
@@ -378,6 +473,7 @@ class MainWindow(QMainWindow):
         self._agent_factory = agent_factory
         self._voice = voice
         self._model: object | None = None
+        self._runtime_cloud_active = False
         self._worker: AgentWorker | None = None
         self._preparation: ModelPreparationWorker | None = None
         self._confirmation_dialog: ConfirmationDialog | None = None
@@ -386,6 +482,13 @@ class MainWindow(QMainWindow):
         self._voice_active = False
         self._chrome_profile_alias: str | None = None
         self._chrome_profile_description = ""
+        self._visible_intent = False
+        self._visibility_animation: QParallelAnimationGroup | None = None
+        self._animation_kind: str | None = None
+        self._rest_geometry = QRect()
+        self._tray_hide_timer = QTimer(self)
+        self._tray_hide_timer.setSingleShot(True)
+        self._tray_hide_timer.timeout.connect(self.hide_palette)
 
         self.setWindowTitle("AETHER")
         self.setWindowFlags(
@@ -400,7 +503,7 @@ class MainWindow(QMainWindow):
         self._center_on_screen()
         self._escape = QShortcut(QKeySequence("Esc"), self)
         self._escape.setContext(Qt.ShortcutContext.WindowShortcut)
-        self._escape.activated.connect(self.hide)
+        self._escape.activated.connect(self.hide_palette)
         self._update_hardware_label()
         self.append_message(
             "system",
@@ -409,36 +512,47 @@ class MainWindow(QMainWindow):
 
     def _build_ui(self) -> None:
         outer = QWidget()
+        outer.setObjectName("animationSurface")
         outer_layout = QVBoxLayout(outer)
-        outer_layout.setContentsMargins(18, 18, 18, 18)
+        outer_layout.setContentsMargins(20, 20, 20, 20)
         self.setCentralWidget(outer)
+        # Opacity lives on the central surface, never on the translucent native
+        # window. This avoids Windows QPA opacity/translucency conflicts.
+        self._opacity_effect = QGraphicsOpacityEffect(outer)
+        self._opacity_effect.setOpacity(1.0)
+        outer.setGraphicsEffect(self._opacity_effect)
 
         palette = QFrame()
         palette.setObjectName("palette")
         palette.setStyleSheet(
             """
-            QFrame#palette { background: #0d111b; border: 1px solid #29344a; border-radius: 17px; }
+            QFrame#palette { background: #0c121e; border: 1px solid #303d59; border-radius: 19px; }
             QWidget { color: #e8edf8; font-family: "Segoe UI"; }
-            QLabel#brand { color: #f2f5ff; font-size: 18px; font-weight: 700; letter-spacing: 3px; }
-            QLabel#subtitle, QLabel#muted, QLabel#hint { color: #8491a8; font-size: 11px; }
-            QLabel#privacy { color: #9dafff; background: #19223a; border: 1px solid #2c3b66;
-                border-radius: 9px; padding: 4px 9px; font-size: 10px; font-weight: 600; }
-            QLabel#section { color: #aab6cc; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
-            QLabel#status { color: #b9c5d8; font-size: 12px; }
+            QLabel#brand { color: #f5f7ff; font-size: 19px; font-weight: 700; letter-spacing: 4px; }
+            QLabel#subtitle, QLabel#muted, QLabel#hint { color: #8998b3; font-size: 11px; }
+            QLabel#subtitle { color: #8296c9; font-size: 9px; font-weight: 600; letter-spacing: 2px; }
+            QLabel#privacy { color: #acbaff; background: #18243d; border: 1px solid #354a7c;
+                border-radius: 10px; padding: 5px 10px; font-size: 10px; font-weight: 600; }
+            QLabel#privacy[cloud="true"] { color: #ddc3ff; background: #28203e; border-color: #604885; }
+            QLabel#section { color: #9fadd0; font-size: 10px; font-weight: 700; letter-spacing: 2px; }
+            QLabel#status { color: #c4cee0; font-size: 12px; }
             QToolButton#hideButton { color: #8f9bb0; background: transparent; border: 0;
                 border-radius: 12px; font-size: 20px; padding: 2px; }
             QToolButton#hideButton:hover { color: #ffffff; background: #252e40; }
-            QPlainTextEdit#commandInput { background: #141b29; color: #f0f4fc; border: 1px solid #34415a;
-                border-radius: 11px; padding: 12px; font-size: 15px; selection-background-color: #536dfe; }
-            QPlainTextEdit#commandInput:focus { border: 1px solid #7188ff; }
+            QPlainTextEdit#commandInput { background: #131d2e; color: #f3f6ff; border: 1px solid #354763;
+                border-radius: 13px; padding: 13px; font-size: 15px; selection-background-color: #536dfe; }
+            QPlainTextEdit#commandInput:focus { border: 1px solid #7e94ff; background: #152136; }
             QPlainTextEdit#commandInput:disabled { color: #68748a; background: #111722; }
-            QTextBrowser#executionLog { background: #090e17; color: #dce5f5; border: 1px solid #202b3e;
-                border-radius: 11px; padding: 10px; font-size: 12px; }
-            QPushButton#sendButton { background: #6176ed; color: white; border: 0; border-radius: 9px;
-                padding: 10px 18px; font-weight: 600; min-width: 74px; }
-            QPushButton#sendButton:hover { background: #7489ff; }
-            QPushButton#sendButton:disabled { background: #2a3448; color: #748097; }
-            QPushButton#sendButton[running="true"] { background: #4a3041; color: #ffb5bf; }
+            QTextBrowser#executionLog { background: #080e18; color: #dce5f5; border: 1px solid #25334b;
+                border-radius: 13px; padding: 9px; font-size: 12px; }
+            QPushButton#sendButton { background: #667df2; color: white; border: 1px solid #8195ff; border-radius: 10px;
+                padding: 10px 19px; font-weight: 600; min-width: 74px; }
+            QPushButton#sendButton:hover { background: #7b90ff; border-color: #a9b7ff; }
+            QPushButton#sendButton:disabled { background: #2a3448; color: #748097; border-color: #2a3448; }
+            QPushButton#sendButton[running="true"] { background: #4a3041; color: #ffb5bf; border-color: #79465c; }
+            QPushButton#retryButton { background: #282139; color: #e2c7ff; border: 1px solid #604b80;
+                border-radius: 8px; padding: 5px 11px; font-size: 11px; font-weight: 600; }
+            QPushButton#retryButton:hover { background: #3a2c52; border-color: #9678c4; }
             QToolButton#voiceButton { background: #1a2333; color: #9aabce; border: 1px solid #303d55;
                 border-radius: 9px; font-size: 17px; padding: 7px; }
             QToolButton#voiceButton:hover { background: #26334a; color: #cbd6ff; }
@@ -451,9 +565,9 @@ class MainWindow(QMainWindow):
             """
         )
         shadow = QGraphicsDropShadowEffect(palette)
-        shadow.setBlurRadius(38)
-        shadow.setOffset(0, 8)
-        shadow.setColor(QColor(0, 0, 0, 180))
+        shadow.setBlurRadius(42)
+        shadow.setOffset(0, 9)
+        shadow.setColor(QColor(20, 29, 68, 205))
         palette.setGraphicsEffect(shadow)
         outer_layout.addWidget(palette)
         layout = QVBoxLayout(palette)
@@ -481,14 +595,14 @@ class MainWindow(QMainWindow):
         brand_box.addWidget(subtitle)
         title_layout.addLayout(brand_box)
         title_layout.addStretch(1)
-        privacy = QLabel("PRIVATE  •  ON DEVICE")
-        privacy.setObjectName("privacy")
-        title_layout.addWidget(privacy)
+        self.privacy_label = QLabel("PRIVATE  •  ON DEVICE")
+        self.privacy_label.setObjectName("privacy")
+        title_layout.addWidget(self.privacy_label)
         hide_button = QToolButton()
         hide_button.setObjectName("hideButton")
         hide_button.setText("×")
-        hide_button.setToolTip("Hide to system tray (Esc)")
-        hide_button.clicked.connect(self.hide)
+        hide_button.setToolTip("Hide to system tray (Esc) — AETHER keeps running")
+        hide_button.clicked.connect(self.hide_palette)
         title_layout.addWidget(hide_button)
         layout.addWidget(self._title_bar)
 
@@ -542,10 +656,21 @@ class MainWindow(QMainWindow):
         self.progress.setTextVisible(False)
         self.progress.setRange(0, 0)
         layout.addWidget(self.progress)
+        status_row = QHBoxLayout()
+        status_row.setSpacing(7)
+        self.status_dot = StatusDot()
+        status_row.addWidget(self.status_dot, 0, Qt.AlignmentFlag.AlignTop)
         self.status_label = QLabel("Preparing local model…")
         self.status_label.setObjectName("status")
         self.status_label.setWordWrap(True)
-        layout.addWidget(self.status_label)
+        status_row.addWidget(self.status_label, 1)
+        self.retry_button = QPushButton("Retry")
+        self.retry_button.setObjectName("retryButton")
+        self.retry_button.setToolTip("Prepare the local model again or use consented NVIDIA NIM fallback")
+        self.retry_button.clicked.connect(self.start_model_preparation)
+        self.retry_button.hide()
+        status_row.addWidget(self.retry_button, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(status_row)
         self.hardware_label = QLabel()
         self.hardware_label.setObjectName("muted")
         self.hardware_label.setWordWrap(True)
@@ -590,13 +715,31 @@ class MainWindow(QMainWindow):
                 self._drag_offset = None
         return super().eventFilter(watched, event)
 
-    def start(self) -> None:
-        self.show_palette()
+    def start(self, *, start_in_tray: bool = True) -> None:
+        """Start every background service without requiring a visible palette."""
         self.start_model_preparation()
+        if start_in_tray:
+            if self.isVisible():
+                self._tray_hide_timer.start(1200)
+            else:
+                self._visible_intent = False
+            self.append_message(
+                "status",
+                "AETHER is running in the background. Press Alt+Space or use the tray to open it.",
+            )
+        else:
+            self.show_palette()
 
     def start_model_preparation(self) -> None:
         if self._preparation is not None and self._preparation.isRunning():
             return
+        if self._worker is not None and self._worker.isRunning():
+            self.append_message("warning", "Stop the current command before retrying model preparation.")
+            return
+        self.retry_button.hide()
+        self.progress.show()
+        self.progress.setRange(0, 0)
+        self._set_status("Preparing local model…", "working")
         preparation = ModelPreparationWorker(self._model_manager, self)
         self._preparation = preparation
         preparation.progress_changed.connect(self._model_progress)
@@ -613,7 +756,8 @@ class MainWindow(QMainWindow):
         self._preparation = None
 
     def _model_progress(self, message: str, percentage: object) -> None:
-        self.status_label.setText(message)
+        tone = "cloud" if "cloud" in message.casefold() or "nim" in message.casefold() else "working"
+        self._set_status(message, tone)
         if isinstance(percentage, int):
             self.progress.setRange(0, 100)
             self.progress.setValue(max(0, min(100, percentage)))
@@ -623,21 +767,85 @@ class MainWindow(QMainWindow):
 
     def _model_ready(self, model: object) -> None:
         self._model = model
+        self._runtime_cloud_active = bool(
+            getattr(self._model_manager, "last_preparation_used_cloud", False)
+        )
         self.progress.hide()
-        self.status_label.setText("Ready — your data stays on this device")
+        self.retry_button.hide()
         self.input.setEnabled(True)
         self.send_button.setEnabled(True)
-        self.input.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
+        self._update_model_privacy(preparation=True)
+        if self.input.isVisible():
+            self.input.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
         self._update_hardware_label()
-        self.append_message("success", "Local model ready. What would you like to do?")
+        if self._cloud_fallback_active():
+            self.append_message(
+                "warning",
+                "Cloud fallback ready. Prompts and relevant tool context may be sent to NVIDIA NIM.",
+            )
+        else:
+            self.append_message("success", "Local model ready. What would you like to do?")
 
     def _model_failed(self, message: str) -> None:
         self._model = None
         self.progress.hide()
-        self.status_label.setText("Model unavailable — check Settings and the activity log")
+        self.retry_button.show()
+        self._set_status(
+            "Model unavailable — Retry, or open Settings to configure NVIDIA NIM cloud fallback.",
+            "error",
+        )
         self.input.setEnabled(False)
         self.send_button.setEnabled(False)
-        self.append_message("error", f"Model preparation failed: {message}")
+        self._set_privacy_badge("MODEL OFFLINE", cloud=False)
+        self.append_message(
+            "error",
+            f"Model preparation failed: {message} Select Retry after fixing the local model, "
+            "or enable NVIDIA NIM with consent and a saved API key in Settings.",
+        )
+
+    def _set_status(self, message: str, tone: str = "working") -> None:
+        self.status_label.setText(message)
+        self.status_dot.set_tone(tone)
+
+    def _set_privacy_badge(self, text: str, *, cloud: bool) -> None:
+        self.privacy_label.setText(text)
+        self.privacy_label.setProperty("cloud", cloud)
+        self.privacy_label.style().unpolish(self.privacy_label)
+        self.privacy_label.style().polish(self.privacy_label)
+
+    def _cloud_fallback_active(self) -> bool:
+        if self._runtime_cloud_active:
+            return True
+        if bool(getattr(self._model_manager, "last_preparation_used_cloud", False)):
+            return True
+        for name in ("using_cloud", "fallback_active", "cloud_active"):
+            if bool(getattr(self._model, name, False)):
+                return True
+        for name in ("last_backend", "active_backend", "backend_name"):
+            value = getattr(self._model, name, "")
+            if isinstance(value, str) and ("nim" in value.casefold() or "cloud" in value.casefold()):
+                return True
+        return False
+
+    def _update_model_privacy(self, *, preparation: bool = False) -> None:
+        if self._model is None:
+            return
+        if self._cloud_fallback_active():
+            self._set_privacy_badge("CLOUD FALLBACK  •  CONSENTED", cloud=True)
+            self._set_status(
+                "Ready — NVIDIA NIM cloud fallback is active; prompts may leave this device.",
+                "cloud",
+            )
+            return
+        backup = bool(getattr(self._model_manager, "cloud_backup_configured", False))
+        if backup:
+            self._set_privacy_badge("LOCAL  •  NIM BACKUP", cloud=True)
+            self._set_status("Ready — on-device inference with consented NIM backup.", "ready")
+        else:
+            self._set_privacy_badge("PRIVATE  •  ON DEVICE", cloud=False)
+            self._set_status("Ready — your data stays on this device", "ready")
+        if preparation:
+            self.status_dot.set_tone("ready")
 
     def _update_hardware_label(self) -> None:
         try:
@@ -669,7 +877,11 @@ class MainWindow(QMainWindow):
         model = self._model
         self.input.clear()
         self.append_message("user", text)
-        self.status_label.setText("Thinking and executing locally…")
+        self._set_status(
+            "Thinking with NVIDIA NIM cloud fallback…" if self._cloud_fallback_active()
+            else "Thinking and executing locally…",
+            "cloud" if self._cloud_fallback_active() else "working",
+        )
 
         def create_agent(confirmation: ConfirmationHandler, events: EventHandler) -> AgentRunner:
             return self._agent_factory(model, confirmation, events)
@@ -721,7 +933,7 @@ class MainWindow(QMainWindow):
     def stop_agent(self) -> None:
         if self._worker is None or not self._worker.isRunning():
             return
-        self.status_label.setText("Stopping after the current model operation…")
+        self._set_status("Stopping after the current model operation…", "warning")
         self.send_button.setEnabled(False)
         self._worker.stop()
         if self._confirmation_dialog is not None:
@@ -729,12 +941,13 @@ class MainWindow(QMainWindow):
 
     def _agent_event(self, event: str, message: str) -> None:
         self.append_message(event, message)
+        self._update_model_privacy()
         if message:
-            self.status_label.setText(message)
+            self._set_status(message, "cloud" if self._cloud_fallback_active() else "working")
 
     def _agent_completed(self, response: str) -> None:
         self.append_message("assistant", response)
-        self.status_label.setText("Ready")
+        self._update_model_privacy()
         if self._voice is not None and self.settings.voice_enabled and response.strip():
             try:
                 self._voice.speak(response)
@@ -743,11 +956,12 @@ class MainWindow(QMainWindow):
 
     def _agent_failed(self, message: str) -> None:
         self.append_message("error", message)
-        self.status_label.setText("The command failed — review the activity log")
+        self._update_model_privacy()
+        self._set_status("The command failed — review the activity log", "error")
 
     def _agent_cancelled(self) -> None:
         self.append_message("warning", "Command cancelled. Any pending action was denied.")
-        self.status_label.setText("Ready")
+        self._update_model_privacy()
 
     def _agent_thread_finished(self) -> None:
         if self._confirmation_dialog is not None:
@@ -776,26 +990,47 @@ class MainWindow(QMainWindow):
         worker.resolve_confirmation(request_object.request_id, approved)
 
     def append_message(self, kind: str, message: str) -> None:
+        """Append a static activity card; never touches show/pulse animations."""
+        normalized = kind.lower()
         colors = {
-            "user": "#91a7ff",
+            "user": "#a9b8ff",
             "assistant": "#dce6f7",
-            "success": "#76d9ad",
-            "error": "#ff8c99",
-            "warning": "#ffc778",
-            "tool": "#7ed6df",
-            "model": "#a5b3ce",
-            "voice": "#d8a3ff",
-            "system": "#8c9bb3",
-            "status": "#9aa8bd",
+            "success": "#7fe0b8",
+            "error": "#ff97a5",
+            "warning": "#ffd08a",
+            "tool": "#83dce5",
+            "model": "#acb9d3",
+            "voice": "#deb0ff",
+            "system": "#96a5bd",
+            "status": "#a4b2c7",
         }
-        color = colors.get(kind.lower(), "#aab8cd")
+        backgrounds = {
+            "user": "#141f36",
+            "assistant": "#111a29",
+            "success": "#10231f",
+            "error": "#2a1720",
+            "warning": "#292117",
+            "tool": "#10252c",
+            "voice": "#21182e",
+        }
+        color = colors.get(normalized, "#b4c0d3")
+        background = backgrounds.get(normalized, "#111925")
         timestamp = datetime.now().strftime("%H:%M:%S")
-        label = html.escape(kind.upper())
+        pill = {
+            "tool": "EXECUTION",
+            "success": "COMPLETE",
+            "user": "COMMAND",
+            "voice": "VOICE",
+        }.get(normalized, normalized.upper() or "STATUS")
+        safe_pill = html.escape(pill)
         safe_message = html.escape(message).replace("\n", "<br>")
         self.log.append(
-            f'<div style="margin:3px 0 8px 0"><span style="color:#596980">{timestamp}</span>'
-            f' <span style="color:{color};font-weight:600">{label}</span><br>'
-            f'<span style="color:{color}">{safe_message}</span></div>'
+            f'<table width="100%" cellspacing="0" cellpadding="8" '
+            f'style="margin:3px 0 7px 0;background-color:{background};border:1px solid #25344b">'
+            f'<tr><td><span style="color:#667791;font-size:10px">{timestamp}</span>'
+            f'&nbsp; <span style="color:{color};background-color:#202c42;font-size:10px;'
+            f'font-weight:700;letter-spacing:1px">&nbsp;{safe_pill}&nbsp;</span><br>'
+            f'<span style="color:{color};font-size:12px">{safe_message}</span></td></tr></table>'
         )
         scrollbar = self.log.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())
@@ -804,19 +1039,137 @@ class MainWindow(QMainWindow):
         """Public entry point for composition-root dependency/status messages."""
         self.append_message(kind, message)
 
+    def handle_model_event(self, event: str, message: str) -> None:
+        """Reflect a runtime local-to-cloud transition in the privacy chrome."""
+        self.append_message(event, message)
+        normalized = message.casefold()
+        if "nim" in normalized and "fallback" in normalized and "using" in normalized:
+            self._runtime_cloud_active = True
+        self._update_model_privacy()
+        self._set_status(message, "cloud" if self._runtime_cloud_active else "working")
+
     def toggle_visibility(self) -> None:
-        if self.isVisible():
-            self.hide()
+        if self._visible_intent:
+            self.hide_palette()
         else:
             self.show_palette()
 
+    def _stop_visibility_animation(self) -> None:
+        animation = self._visibility_animation
+        if animation is not None:
+            animation.stop()
+            animation.deleteLater()
+        self._visibility_animation = None
+        self._animation_kind = None
+
+    def _scaled_geometry(self, final: QRect, factor: float, vertical_offset: int) -> QRect:
+        width = max(1, round(final.width() * factor))
+        height = max(1, round(final.height() * factor))
+        return QRect(
+            final.x() + (final.width() - width) // 2,
+            final.y() + (final.height() - height) // 2 + vertical_offset,
+            width,
+            height,
+        )
+
     def show_palette(self) -> None:
-        self.show()
+        self._tray_hide_timer.stop()
+        if self.isVisible() and self._visible_intent and self._animation_kind != "hide":
+            self.raise_()
+            self.activateWindow()
+            return
+        hiding = self._animation_kind == "hide"
+        self._stop_visibility_animation()
+        self._visible_intent = True
+        if self._rest_geometry.isNull():
+            self._center_on_screen()
+            self._rest_geometry = self.geometry()
+        final = QRect(self._rest_geometry)
         self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        QMainWindow.show(self)
+        self.setGeometry(final)
         self.raise_()
         self.activateWindow()
         if self.input.isEnabled():
             self.input.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
+
+        # Re-showing from the tray always gets the full entrance; reversing a
+        # hide starts from the current opacity without stacking animators.
+        start_opacity = self._opacity_effect.opacity() if hiding else 0.0
+        self._opacity_effect.setOpacity(start_opacity)
+        self.setGeometry(self._scaled_geometry(final, 0.965, 22))
+        animation = QParallelAnimationGroup(self)
+        fade = QPropertyAnimation(self._opacity_effect, b"opacity", animation)
+        fade.setDuration(390)
+        fade.setStartValue(start_opacity)
+        fade.setEndValue(1.0)
+        fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        move = QPropertyAnimation(self, b"geometry", animation)
+        move.setDuration(440)
+        move.setStartValue(self.geometry())
+        move.setEndValue(final)
+        move.setEasingCurve(QEasingCurve.Type.OutBack)
+        animation.addAnimation(fade)
+        animation.addAnimation(move)
+        self._visibility_animation = animation
+        self._animation_kind = "show"
+        animation.finished.connect(lambda group=animation: self._visibility_finished(group, "show"))
+        animation.start()
+
+    def hide_palette(self, immediate: bool = False) -> None:
+        self._tray_hide_timer.stop()
+        self._visible_intent = False
+        if not self.isVisible() and self._visibility_animation is None:
+            return
+        if not self._rest_geometry.isNull() and self._animation_kind != "hide":
+            self._rest_geometry = self.geometry() if self._animation_kind is None else self._rest_geometry
+        self._stop_visibility_animation()
+        if immediate or self._quitting:
+            QMainWindow.hide(self)
+            if not self._rest_geometry.isNull():
+                self.setGeometry(self._rest_geometry)
+            self._opacity_effect.setOpacity(1.0)
+            return
+        final = QRect(self._rest_geometry) if not self._rest_geometry.isNull() else self.geometry()
+        start = self.geometry()
+        animation = QParallelAnimationGroup(self)
+        fade = QPropertyAnimation(self._opacity_effect, b"opacity", animation)
+        fade.setDuration(180)
+        fade.setStartValue(self._opacity_effect.opacity())
+        fade.setEndValue(0.0)
+        fade.setEasingCurve(QEasingCurve.Type.InCubic)
+        move = QPropertyAnimation(self, b"geometry", animation)
+        move.setDuration(200)
+        move.setStartValue(start)
+        move.setEndValue(self._scaled_geometry(final, 0.985, 12))
+        move.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        animation.addAnimation(fade)
+        animation.addAnimation(move)
+        self._visibility_animation = animation
+        self._animation_kind = "hide"
+        animation.finished.connect(lambda group=animation: self._visibility_finished(group, "hide"))
+        animation.start()
+
+    def _visibility_finished(self, group: QParallelAnimationGroup, kind: str) -> None:
+        if group is not self._visibility_animation:
+            return
+        self._visibility_animation = None
+        self._animation_kind = None
+        QObject.deleteLater(group)
+        if kind == "hide":
+            QMainWindow.hide(self)
+        self._opacity_effect.setOpacity(1.0)
+        if not self._rest_geometry.isNull():
+            self.setGeometry(self._rest_geometry)
+
+    def finish_animations(self) -> None:
+        """Settle active transitions, used by deterministic preview/tests."""
+        group = self._visibility_animation
+        if group is None:
+            return
+        kind = self._animation_kind or "show"
+        group.stop()
+        self._visibility_finished(group, kind)
 
     def open_settings(self) -> None:
         dialog = SettingsDialog(self.settings, self)
@@ -855,7 +1208,7 @@ class MainWindow(QMainWindow):
 
     def handle_voice_event(self, event: str, status: str) -> None:
         self.append_message(event or "voice", status)
-        self.status_label.setText(status)
+        self._set_status(status, "error" if event == "error" else "working")
         normalized = status.casefold()
         if "listening…" in normalized and "push-to-talk" in normalized:
             self._set_voice_active(True)
@@ -885,11 +1238,14 @@ class MainWindow(QMainWindow):
             event.accept()
             return
         event.ignore()
-        self.hide()
+        self.hide_palette()
 
     def shutdown(self) -> None:
         """Release approval waits and join every QThread before process exit."""
         self._quitting = True
+        self._tray_hide_timer.stop()
+        self._stop_visibility_animation()
+        self.status_dot.shutdown()
         if self._confirmation_dialog is not None:
             self._confirmation_dialog.reject()
         if self._worker is not None:
@@ -899,4 +1255,4 @@ class MainWindow(QMainWindow):
             self._preparation.stop()
             self._preparation.wait()
         self.waveform.set_active(False)
-        self.hide()
+        self.hide_palette(immediate=True)

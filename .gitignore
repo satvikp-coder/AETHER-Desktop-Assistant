@@ -10,7 +10,8 @@ venv/
 build/work/
 build/temp/
 build/tools/
-build/smoke-data/
+build/smoke-data*/
+build/repro-*/
 dist/
 *.gguf
 *.onnx

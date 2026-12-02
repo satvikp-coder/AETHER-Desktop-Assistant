@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Callable
 from typing import Any, Protocol
 
 import jsonschema
@@ -32,6 +33,10 @@ If native tool calling is unavailable, return exactly one JSON object with keys 
 _TOOL_TAGS = re.compile(r"<tool_call>\s*(\{.*?\}|\[.*?\])\s*</tool_call>", re.DOTALL)
 _CODE_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
 _MAX_TOOL_RESULT_CHARS = 24_000
+
+
+class AgentCancelled(RuntimeError):
+    """Cooperative cancellation requested by the active UI worker."""
 
 
 class ConversationalModel(Protocol):
@@ -177,7 +182,11 @@ class Agent:
         self._emit("tool_done", _json_text({"tool": call.name, "success": result.success}))
         return result
 
-    def run(self, text: str) -> str:
+    def run(self, text: str, cancellation: Callable[[], bool] | None = None) -> str:
+        def check_cancelled() -> None:
+            if cancellation is not None and cancellation():
+                raise AgentCancelled("The active command was cancelled.")
+
         prompt = text.strip()
         if not prompt:
             raise ValueError("Enter a command or question first.")
@@ -187,8 +196,11 @@ class Agent:
         self._emit("status", "AETHER is thinking locally…")
         self._emit("thinking", "Local reasoning started")
 
+        check_cancelled()
         for _step in range(self.settings.max_agent_steps):
+            check_cancelled()
             response = self.model.complete(messages, self.registry.schemas())
+            check_cancelled()
             calls = list(response.tool_calls) or _fallback_calls(response.content)
             if not calls:
                 answer = response.content.strip()
@@ -210,7 +222,9 @@ class Agent:
             }
             messages.append(assistant)
             for call in calls:
+                check_cancelled()
                 result = self._invoke(call)
+                check_cancelled()
                 messages.append(
                     {
                         "role": "tool",

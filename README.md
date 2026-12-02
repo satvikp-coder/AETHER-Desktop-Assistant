@@ -5,7 +5,7 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![MIT license](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-AETHER 1.0 is a local-first Windows 10/11 personal assistant. It combines a PySide6 command palette, local Qwen inference through llama.cpp, and 30 schema-validated Windows/browser tools. Destructive operations require one-time approval for the exact arguments shown in the UI.
+AETHER 1.1 is a local-first Windows 10/11 personal assistant. It combines a PySide6 command palette, local Qwen inference through llama.cpp, and 30 schema-validated Windows/browser tools. Destructive operations require one-time approval for the exact arguments shown in the UI.
 
 **This source tree does not include a prebuilt installer or downloaded AI models.** The files under `build/` create them; do not treat `dist/` as available until a build has actually completed. GitHub Actions artifacts and Releases likewise exist only after their workflows succeed.
 
@@ -43,6 +43,10 @@ Model inference and tool orchestration stay on the current PC. Browser tools sti
 - `launch_claude_session` opens a separately installed interactive Claude CLI; subsequent Claude authentication, network use, tools, and data handling are governed by that program, not by AETHER's local Qwen runtime.
 - There is no AETHER telemetry component in this source.
 - Screen captures, OCR, clipboard reads, Gmail metadata, files, and command output are processed with the current user's permissions and may be added to the local model conversation. AETHER is not a security sandbox.
+
+## Optional NVIDIA NIM fallback
+
+Local Qwen inference remains the default. If local preparation or inference fails, AETHER can use **`nvidia/nemotron-3.5-super-vl-120b-a12b`** through NVIDIA NIM with reasoning disabled for lower latency. Lightning 30B and Ultra 550B are also selectable. Cloud use requires all three: NIM enabled, explicit cloud consent, and an API key in `NVIDIA_API_KEY`/`NVIDIA_NIM_API_KEY` or the Windows credential store. No cloud request occurs during settings or model discovery. When fallback is active, the UI clearly warns that prompts and relevant tool context leave the device.
 
 ## Requirements
 
@@ -109,7 +113,7 @@ Closing or hiding the palette returns AETHER to the system tray rather than quit
 
 No code-signing identity is configured in this repository. An unsigned installer can trigger Windows SmartScreen; that is not something the build script bypasses. A publisher must sign the onedir executable before installer compilation and then sign the installer if signed distribution is required.
 
-The standard build includes core tools and CPU-oriented local inference. It **does not include PyTorch, DirectML, CUDA runtimes, or the optional voice packages**. Voice can be installed for development or included in a custom `--voice` build, subject to the installer size gate.
+The standard build includes core tools, CPU-oriented local inference, faster-whisper speech recognition, and Windows SAPI spoken replies. It **does not include PyTorch, DirectML, CUDA runtimes, Kokoro, or Piper**. Fresh installations enable voice and wake-word listening by default; existing configurations preserve their prior microphone choices. Natural Kokoro/Piper engines remain available as source-installed extras, subject to the installer size gate if added to a custom bundle.
 
 ## Development installation
 
@@ -176,7 +180,7 @@ Enable voice in Settings. The first recognition or synthesis operation downloads
 
 Allow additional hundreds of megabytes per selected voice/recognition model, plus cache headroom. The voice runtime accepts **`tiny.en`, `base.en`, and `small.en`**; `base.en` is the default. Larger recognition models generally need more download space, memory, and processing time. Push-to-talk and spoken replies use the microphone and Windows audio. “Hey Aether” wake-word mode repeatedly transcribes a rolling microphone window locally and can consume substantial CPU even while no command is running. Microphone access remains subject to Windows privacy settings.
 
-The normal installer omits these packages. Enabling voice in that build reports missing dependencies rather than pretending voice is available. `python build/build.py --voice` creates a custom voice-enabled bundle, but the same strict installer-size limit applies and may reject it.
+The standard `--voice` installer includes faster-whisper and SAPI; Kokoro/Piper are intentionally excluded to keep the binary lightweight. `python build/build.py --voice` uses the same strict installer-size limit. Whisper model weights are downloaded on first recognition use, not embedded in the installer.
 
 ## CUDA, DirectML, and other GPU backends
 
@@ -253,8 +257,8 @@ The build does not download LLM/Whisper/Kokoro/Piper models, sign binaries, publ
 To publish, first update the project/installer version metadata as appropriate, commit and test the changes, then tag and push a release ref:
 
 ```powershell
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.1.0
+git push origin v1.1.0
 ```
 
 Use a new, meaningful version tag rather than blindly reusing the example. A normal `main` push never creates a Release. The workflow does not sign the installer. Neither an Actions artifact nor a Release attachment should be described as available until the corresponding run has actually succeeded.
@@ -360,13 +364,13 @@ AETHER normally runs without elevation and cannot bypass Windows security:
 Gmail support is **UI automation, not the Gmail API**. It uses selectors against the currently rendered Gmail interface and a real signed-in Chrome profile:
 
 - Sign in to Gmail in that profile first. Chrome profile aliases can map friendly names to directories such as `Default` or `Profile 1`.
-- Close other Chrome windows using the same profile before CDP automation. Chrome's profile lock can otherwise prevent the automation-specific instance from exposing its debugging endpoint.
+- Chrome 136+ blocks CDP on its everyday default data directory. AETHER therefore launches an isolated automation profile under `%LOCALAPPDATA%\AETHER\ChromeAutomation`. It validates `DevToolsActivePort` and the loopback browser identity instead of using an arbitrary port. Gmail sign-in is separate in this automation profile; cookies and accounts are never cloned from everyday Chrome.
 - Gmail/YouTube layout, language, account type, A/B tests, consent pages, network state, and browser updates can break selectors. English UI labels are the primary selectors in this version.
 - Reads cover visible conversation rows and snippets. Search and subject matching can select nothing or the wrong conversation; narrow the query and review the browser.
 - Draft creation does not send. A failed/ambiguous close can require checking Gmail Drafts before retrying.
 - Sending is restricted to replies and requires the destructive approval dialog after a clear user request. Gmail may not expose exact recipient addresses to the automation.
 - After Send is clicked, AETHER looks for Gmail confirmation or a closed compose UI. If confirmation is ambiguous it reports failure/unconfirmed status. **Check the conversation and Sent before retrying** to avoid duplicate replies.
-- Playwright's Python/driver package is included in a full build, but AETHER launches installed Chrome over CDP; it does not need a separate Playwright Chromium download for these tools.
+- Playwright's Python/driver package is included, but its duplicate 95+ MiB Node executable is not. AETHER uses installed Node.js or downloads a pinned, SHA-256-verified Node runtime on first browser automation. It launches installed Chrome over CDP and never downloads a separate Playwright Chromium for these tools.
 
 ## Troubleshooting
 

@@ -106,6 +106,8 @@ class VoicePipeline:
         return thread
 
     def _deliver_text(self, text: str) -> bool:
+        if self._shutdown.is_set():
+            return False
         cleaned = " ".join(text.split()).strip()
         if not cleaned:
             self._status("listening", "No speech detected.")
@@ -244,7 +246,8 @@ class VoicePipeline:
                 self._status("listening", "No speech detected.")
                 return
             text = self._transcribe_audio(audio)
-            self._deliver_text(text)
+            if not self._shutdown.is_set():
+                self._deliver_text(text)
         except Exception as exc:
             self._status("error", f"Speech recognition failed: {exc}")
         finally:
@@ -399,7 +402,21 @@ class VoicePipeline:
         audio = np.concatenate(chunks, axis=0).reshape(-1).astype(np.float32, copy=False)
         self._status("transcribing", "Transcribing…")
         text = self._transcribe_audio(audio)
-        self._deliver_text(text)
+        if not self._wake_stop.is_set() and not self._shutdown.is_set():
+            self._deliver_text(text)
+
+    @staticmethod
+    def _kokoro_cache_valid(path: Path, expected_size: int, expected_sha256: str) -> bool:
+        try:
+            if not path.is_file() or path.stat().st_size != expected_size:
+                return False
+            digest = hashlib.sha256()
+            with path.open("rb") as stream:
+                while chunk := stream.read(1024 * 1024):
+                    digest.update(chunk)
+            return digest.hexdigest() == expected_sha256
+        except OSError:
+            return False
 
     def _download_kokoro_artifact(
         self,
@@ -411,8 +428,12 @@ class VoicePipeline:
         """Fetch one official Kokoro artifact without exposing partial files."""
         target = app_data_dir() / "models" / "kokoro" / filename
         with _KOKORO_DOWNLOAD_LOCK:
-            if target.is_file() and target.stat().st_size > 0:
+            if self._kokoro_cache_valid(target, expected_size, expected_sha256):
                 return target
+            if target.exists():
+                quarantine = target.with_name(f"{target.name}.corrupt")
+                quarantine.unlink(missing_ok=True)
+                target.replace(quarantine)
             target.parent.mkdir(parents=True, exist_ok=True)
             self._status("voice", f"Downloading Kokoro speech file {filename}…")
             handle, temporary = tempfile.mkstemp(

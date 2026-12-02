@@ -2,7 +2,7 @@
 ; Build dist/AETHER with aether.spec before compiling this script with ISCC.exe.
 
 #define AppName "AETHER"
-#define AppVersion "1.0.0"
+#define AppVersion "1.1.0"
 #define AppPublisher "AETHER contributors"
 #define AppExeName "AETHER.exe"
 
@@ -12,7 +12,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
-VersionInfoVersion=1.0.0.0
+VersionInfoVersion=1.1.0.0
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} Setup
 VersionInfoProductName={#AppName}
