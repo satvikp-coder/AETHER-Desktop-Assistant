@@ -55,9 +55,8 @@ def main() -> int:
     window.show_palette()
     QTest.qWait(550)
     window.finish_animations()
-    # Disabled opacity effects are visually identical at 1.0 and avoid a
-    # Windows WA_DontShowOnScreen grab bug that otherwise yields a black PNG.
-    window._opacity_effect.setEnabled(False)
+    # Native opacity is fully settled before the offscreen widget grab.
+    window.setWindowOpacity(1.0)
     QApplication.processEvents()
     save_widget(window, OUTPUT / "aether-palette.png")
 

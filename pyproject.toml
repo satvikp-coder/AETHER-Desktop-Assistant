@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aether-assistant"
-version = "1.1.2"
+version = "1.1.3"
 description = "A local-first Windows personal assistant with a bounded, approval-gated tool runtime."
 readme = "README.md"
 requires-python = ">=3.11,<3.14"

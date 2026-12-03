@@ -47,8 +47,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QFrame,
-    QGraphicsDropShadowEffect,
-    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -518,20 +516,15 @@ class MainWindow(QMainWindow):
         outer_layout = QVBoxLayout(outer)
         outer_layout.setContentsMargins(20, 20, 20, 20)
         self.setCentralWidget(outer)
-        # Opacity lives on the central surface, never on the translucent native
-        # window. This avoids Windows QPA opacity/translucency conflicts.
-        self._opacity_effect = QGraphicsOpacityEffect(outer)
-        self._opacity_effect.setOpacity(1.0)
-        outer.setGraphicsEffect(self._opacity_effect)
+        # Animate the native window instead of stacking QGraphicsEffects on
+        # parent and child widgets. Nested effects render through intermediate
+        # pixmaps and can re-enter the same QPainter on Windows, flooding the
+        # event loop with "Painter not active" errors.
+        self.setWindowOpacity(1.0)
 
         palette = QFrame()
         palette.setObjectName("palette")
         palette.setStyleSheet(palette_stylesheet())
-        shadow = QGraphicsDropShadowEffect(palette)
-        shadow.setBlurRadius(42)
-        shadow.setOffset(0, 9)
-        shadow.setColor(QColor(20, 29, 68, 205))
-        palette.setGraphicsEffect(shadow)
         outer_layout.addWidget(palette)
         layout = QVBoxLayout(palette)
         layout.setContentsMargins(22, 18, 22, 18)
@@ -1060,11 +1053,11 @@ class MainWindow(QMainWindow):
 
         # Re-showing from the tray always gets the full entrance; reversing a
         # hide starts from the current opacity without stacking animators.
-        start_opacity = self._opacity_effect.opacity() if hiding else 0.0
-        self._opacity_effect.setOpacity(start_opacity)
+        start_opacity = self.windowOpacity() if hiding else 0.0
+        self.setWindowOpacity(start_opacity)
         self.setGeometry(self._scaled_geometry(final, 0.965, 22))
         animation = QParallelAnimationGroup(self)
-        fade = QPropertyAnimation(self._opacity_effect, b"opacity", animation)
+        fade = QPropertyAnimation(self, b"windowOpacity", animation)
         fade.setDuration(390)
         fade.setStartValue(start_opacity)
         fade.setEndValue(1.0)
@@ -1093,14 +1086,14 @@ class MainWindow(QMainWindow):
             QMainWindow.hide(self)
             if not self._rest_geometry.isNull():
                 self.setGeometry(self._rest_geometry)
-            self._opacity_effect.setOpacity(1.0)
+            self.setWindowOpacity(1.0)
             return
         final = QRect(self._rest_geometry) if not self._rest_geometry.isNull() else self.geometry()
         start = self.geometry()
         animation = QParallelAnimationGroup(self)
-        fade = QPropertyAnimation(self._opacity_effect, b"opacity", animation)
+        fade = QPropertyAnimation(self, b"windowOpacity", animation)
         fade.setDuration(180)
-        fade.setStartValue(self._opacity_effect.opacity())
+        fade.setStartValue(self.windowOpacity())
         fade.setEndValue(0.0)
         fade.setEasingCurve(QEasingCurve.Type.InCubic)
         move = QPropertyAnimation(self, b"geometry", animation)
@@ -1123,7 +1116,7 @@ class MainWindow(QMainWindow):
         QObject.deleteLater(group)
         if kind == "hide":
             QMainWindow.hide(self)
-        self._opacity_effect.setOpacity(1.0)
+        self.setWindowOpacity(1.0)
         if not self._rest_geometry.isNull():
             self.setGeometry(self._rest_geometry)
 

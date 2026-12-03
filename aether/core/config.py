@@ -76,7 +76,7 @@ class Settings:
             if not config_path.exists():
                 return cls()
             try:
-                raw = json.loads(config_path.read_text(encoding="utf-8"))
+                raw = json.loads(config_path.read_text(encoding="utf-8-sig"))
                 if not isinstance(raw, dict):
                     raise ValueError("The settings root must be a JSON object.")
                 allowed = {item.name for item in fields(cls)}

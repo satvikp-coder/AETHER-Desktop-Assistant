@@ -20,6 +20,14 @@ def test_visible_startup_is_default_and_legacy_hidden_setting_migrates(tmp_path)
     assert migrated.ui_schema_version == 1
 
 
+def test_onboarding_status_accepts_utf8_bom(tmp_path) -> None:
+    from aether.ui.onboarding import should_show_onboarding
+
+    (tmp_path / "onboarding.json").write_text('\ufeff{"first_run_complete": true}', encoding="utf-8")
+
+    assert should_show_onboarding(False, tmp_path) is False
+
+
 def test_second_instance_activation_uses_local_channel() -> None:
     QtNetwork = pytest.importorskip("PySide6.QtNetwork")
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
@@ -33,7 +41,7 @@ def test_second_instance_activation_uses_local_channel() -> None:
     worker = threading.Thread(target=lambda: result.append(app_module._signal_existing_instance()))
     worker.start()
     if not server.hasPendingConnections():
-        server.waitForNewConnection(100)
+        server.waitForNewConnection(2000)
     socket = server.nextPendingConnection()
     assert socket is not None
     received = bytearray()

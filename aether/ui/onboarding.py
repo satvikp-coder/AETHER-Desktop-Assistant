@@ -34,7 +34,7 @@ def should_show_onboarding(config_was_absent: bool, data_dir: Path | None = None
     if not path.exists():
         return config_was_absent
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"Could not read onboarding status from {path}: {exc}") from exc
     if not isinstance(payload, dict):

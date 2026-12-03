@@ -15,7 +15,7 @@ pytest.importorskip("PySide6.QtWidgets")
 
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QFrame
 
 from aether.core.config import Settings
 from aether.core.nim import NimModel
@@ -79,6 +79,9 @@ def test_background_start_and_animated_visibility_do_not_restart_on_logs(window)
 
     window.show_palette()
     assert window.isVisible()
+    assert window.centralWidget().graphicsEffect() is None
+    palette = window.findChild(QFrame, "palette")
+    assert palette is not None and palette.graphicsEffect() is None
     opening = window._visibility_animation
     assert opening is not None
     pulse = window.status_dot._pulse
@@ -90,7 +93,7 @@ def test_background_start_and_animated_visibility_do_not_restart_on_logs(window)
     window.waveform.set_active(True)
     assert window.waveform._timer.isActive()
     window.finish_animations()
-    assert window._opacity_effect.opacity() == 1.0
+    assert window.windowOpacity() == 1.0
     window.hide_palette()
     window.finish_animations()
     assert not window.isVisible()

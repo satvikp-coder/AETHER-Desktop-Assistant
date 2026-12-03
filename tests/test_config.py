@@ -68,6 +68,17 @@ def test_legacy_config_does_not_enable_microphone_features(tmp_path: Path) -> No
     assert settings.nim_cloud_consent is False
 
 
+def test_utf8_bom_config_is_accepted(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text('\ufeff{"start_in_tray": false, "voice_enabled": true}', encoding="utf-8")
+
+    settings = Settings.load(path)
+
+    assert settings.start_in_tray is False
+    assert settings.voice_enabled is True
+    assert not path.with_suffix(".invalid.json").exists()
+
+
 def test_load_ignores_unknown_fields_without_losing_known_values(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     path.write_text(

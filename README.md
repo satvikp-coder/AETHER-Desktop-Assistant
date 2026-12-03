@@ -5,7 +5,7 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![MIT license](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-AETHER 1.1.2 is a local-first Windows 10/11 personal assistant. It combines a PySide6 command palette, local Qwen inference through llama.cpp, and 30 schema-validated Windows/browser tools. Destructive operations require one-time approval for the exact arguments shown in the UI.
+AETHER 1.1.3 is a local-first Windows 10/11 personal assistant. It combines a PySide6 command palette, local Qwen inference through llama.cpp, and 30 schema-validated Windows/browser tools. Destructive operations require one-time approval for the exact arguments shown in the UI.
 
 **This source tree does not include a prebuilt installer or downloaded AI models.** The files under `build/` create them; do not treat `dist/` as available until a build has actually completed. GitHub Actions artifacts and Releases likewise exist only after their workflows succeed.
 
@@ -267,8 +267,8 @@ The build does not download LLM/Whisper/Kokoro/Piper models, sign binaries, publ
 To publish, first update the project/installer version metadata as appropriate, commit and test the changes, then tag and push a release ref:
 
 ```powershell
-git tag v1.1.2
-git push origin v1.1.2
+git tag v1.1.3
+git push origin v1.1.3
 ```
 
 Use a new, meaningful version tag rather than blindly reusing the example. A normal `main` push never creates a Release. The workflow does not sign the installer. Neither an Actions artifact nor a Release attachment should be described as available until the corresponding run has actually succeeded.
