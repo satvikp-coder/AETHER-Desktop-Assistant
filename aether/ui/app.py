@@ -206,8 +206,11 @@ def _signal_existing_instance() -> bool:
         return False
     socket.write(b"show\n")
     socket.flush()
-    # Let the existing process consume and acknowledge the activation before
-    # closing the local channel; immediate disconnect can drop the request.
+    # The second instance has not entered its event loop yet. Explicitly pump
+    # the socket write, then give the server time to consume and acknowledge it.
+    # flush() may complete synchronously, in which case waitForBytesWritten()
+    # can report false even though the server already received the payload.
+    socket.waitForBytesWritten(500)
     socket.waitForDisconnected(500)
     return True
 

@@ -46,9 +46,16 @@ def test_second_instance_activation_uses_local_channel() -> None:
     assert socket is not None
     received = bytearray()
     socket.readyRead.connect(lambda: received.extend(socket.readAll()))
+    # The client can finish writing before this test accepts the pending
+    # connection. Drain bytes that arrived before readyRead was connected.
+    received.extend(socket.readAll())
     deadline = time.monotonic() + 2
-    while worker.is_alive() and time.monotonic() < deadline:
+    while time.monotonic() < deadline:
+        # Process the server even when the client worker has already returned;
+        # otherwise its queued readyRead notification is never delivered.
         application.processEvents()
+        if bytes(received).strip() == b"show":
+            break
         time.sleep(0.01)
     worker.join(timeout=1)
     assert result == [True]
