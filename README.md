@@ -5,7 +5,7 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![MIT license](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-AETHER 1.1.3 is a local-first Windows 10/11 personal assistant. It combines a PySide6 command palette, local Qwen inference through llama.cpp, and 30 schema-validated Windows/browser tools. Destructive operations require one-time approval for the exact arguments shown in the UI.
+AETHER 1.1.4 is a local-first Windows 10/11 personal assistant. It combines a PySide6 command palette, local Qwen inference through llama.cpp, and 30 schema-validated Windows/browser tools. Destructive operations require one-time approval for the exact arguments shown in the UI.
 
 **This source tree does not include a prebuilt installer or downloaded AI models.** The files under `build/` create them; do not treat `dist/` as available until a build has actually completed. GitHub Actions artifacts and Releases likewise exist only after their workflows succeed.
 
@@ -119,7 +119,7 @@ GPU offload requires a compatible llama.cpp backend and enough VRAM: the selecti
 
 ### Tray and window behavior
 
-A fresh installation opens the palette visibly by default. Closing or hiding it returns AETHER to the system tray rather than quitting. Left-clicking or double-clicking the tray icon toggles the palette; launching another copy activates the existing instance through a local channel instead of only reporting the lock. The tray menu provides **Open AETHER**, **Select Chrome Profile**, **PC Health Scan**, **Settings…**, and **Quit AETHER**. Use **Quit AETHER** for an orderly shutdown of model workers, voice, hotkeys, and the tray icon; Alt+Space remains the default global toggle while AETHER is running. A per-user `aether.lock` allows only one instance: launching another copy directs you to the existing tray/hotkey instance and exits without starting duplicate workers.
+A fresh installation opens the palette visibly by default. Closing or hiding it returns AETHER to the system tray rather than quitting. Left-clicking or double-clicking the tray icon toggles the palette; launching another copy activates the existing instance through a local channel instead of only reporting the lock. The main window includes a real Chrome profile selector, push-to-talk control, minimize button, and animated show/hide transitions. The tray menu provides **Open AETHER**, **Select Chrome Profile**, **PC Health Scan**, **Settings…**, and **Quit AETHER**. Use **Quit AETHER** for an orderly shutdown of model workers, voice, hotkeys, and the tray icon; Alt+Space remains the default global toggle while AETHER is running. A per-user `aether.lock` allows only one instance: launching another copy directs you to the existing tray/hotkey instance and exits without starting duplicate workers.
 
 No code-signing identity is configured in this repository. An unsigned installer can trigger Windows SmartScreen; that is not something the build script bypasses. A publisher must sign the onedir executable before installer compilation and then sign the installer if signed distribution is required.
 
@@ -267,8 +267,8 @@ The build does not download LLM/Whisper/Kokoro/Piper models, sign binaries, publ
 To publish, first update the project/installer version metadata as appropriate, commit and test the changes, then tag and push a release ref:
 
 ```powershell
-git tag v1.1.3
-git push origin v1.1.3
+git tag v1.1.4
+git push origin v1.1.4
 ```
 
 Use a new, meaningful version tag rather than blindly reusing the example. A normal `main` push never creates a Release. The workflow does not sign the installer. Neither an Actions artifact nor a Release attachment should be described as available until the corresponding run has actually succeeded.

@@ -245,6 +245,7 @@ class AetherController(QObject):
 
         self.window = MainWindow(settings, model_manager, self._create_agent)
         self.window.settings_saved.connect(self._settings_saved)
+        self.window.chrome_profile_selected.connect(self._window_chrome_profile_selected)
         runtime_event = getattr(model_manager, "runtime_event", None)
         if runtime_event is not None:
             runtime_event.connect(self.window.handle_model_event)
@@ -368,15 +369,41 @@ class AetherController(QObject):
 
         return select
 
-    def _select_chrome_profile(self, directory: str, name: str) -> None:
+    def _refresh_window_chrome_profiles(self) -> None:
+        try:
+            from aether.tools.browser_tools import discover_chrome_profiles
+
+            profiles = discover_chrome_profiles()
+        except Exception as exc:
+            self.window.log_message("warning", f"Could not discover Chrome profiles: {exc}")
+            return
+        choices = []
+        for profile in profiles:
+            if not profile.exists:
+                continue
+            account = f" — {profile.user_name}" if profile.user_name else ""
+            choices.append((profile.directory, f"{profile.name} ({profile.directory}){account}"))
+        self.window.set_chrome_profile_choices(choices)
+
+    def _window_chrome_profile_selected(self, directory: str, description: str) -> None:
+        if not directory:
+            self._selected_chrome_profile = None
+            self.window.set_chrome_profile(None)
+            self.tray.setToolTip("AETHER — local intelligence")
+            self.window.log_message("status", "Chrome profile selection returned to automatic matching.")
+            return
+        name = description.split(" (", 1)[0]
+        self._select_chrome_profile(directory, name, description=description)
+
+    def _select_chrome_profile(self, directory: str, name: str, *, description: str | None = None) -> None:
         """Select a non-persistent alias consumed by each newly created agent."""
         self._selected_chrome_profile = directory
-        description = f"{name} ({directory})"
-        self.window.set_chrome_profile(self._chrome_profile_alias, description)
-        self.tray.setToolTip(f"AETHER — local intelligence\nChrome: {description}")
+        selected_description = description or f"{name} ({directory})"
+        self.window.set_chrome_profile(self._chrome_profile_alias, selected_description, directory)
+        self.tray.setToolTip(f"AETHER — local intelligence\nChrome: {selected_description}")
         self.window.log_message(
             "success",
-            f"Selected Chrome profile {description}. Subsequent browser commands will use the "
+            f"Selected Chrome profile {selected_description}. Subsequent browser commands will use the "
             f"in-memory alias {self._chrome_profile_alias!r} unless you name another profile.",
         )
 
@@ -402,6 +429,7 @@ class AetherController(QObject):
             bool(getattr(self.settings, "start_in_tray", True))
             and QSystemTrayIcon.isSystemTrayAvailable()
         )
+        self._refresh_window_chrome_profiles()
         self.window.start(start_in_tray=start_in_tray)
         self._restart_voice()
         QTimer.singleShot(1400, self._announce_tray)

@@ -62,7 +62,16 @@ def _fallback_calls(content: str) -> list[ToolCall]:
     try:
         payload = json.loads(text)
     except json.JSONDecodeError:
-        return []
+        # Qwen occasionally emits one extra pair of braces around its JSON
+        # envelope (for example {{"name": ...}}). Repair only that exact,
+        # unambiguous wrapper; all names and arguments still pass strict schema
+        # validation before any tool can run.
+        if not (text.startswith("{{") and text.endswith("}}")):
+            return []
+        try:
+            payload = json.loads(text[1:-1])
+        except json.JSONDecodeError:
+            return []
     items = payload if isinstance(payload, list) else [payload]
     calls: list[ToolCall] = []
     for index, item in enumerate(items):

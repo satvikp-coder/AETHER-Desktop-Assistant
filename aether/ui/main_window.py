@@ -45,6 +45,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -458,6 +459,7 @@ class MainWindow(QMainWindow):
     """Floating command palette; closing it only returns AETHER to the tray."""
 
     settings_saved = Signal(object)
+    chrome_profile_selected = Signal(str, str)
 
     def __init__(
         self,
@@ -554,6 +556,13 @@ class MainWindow(QMainWindow):
         self.privacy_label = QLabel("PRIVATE  •  ON DEVICE")
         self.privacy_label.setObjectName("privacy")
         title_layout.addWidget(self.privacy_label)
+        minimize_button = QToolButton()
+        minimize_button.setObjectName("minimizeButton")
+        minimize_button.setText("–")
+        minimize_button.setToolTip("Minimize AETHER")
+        minimize_button.setAccessibleName("Minimize AETHER")
+        minimize_button.clicked.connect(self.showMinimized)
+        title_layout.addWidget(minimize_button)
         hide_button = QToolButton()
         hide_button.setObjectName("hideButton")
         hide_button.setText("×")
@@ -561,6 +570,18 @@ class MainWindow(QMainWindow):
         hide_button.clicked.connect(self.hide_palette)
         title_layout.addWidget(hide_button)
         layout.addWidget(self._title_bar)
+
+        browser_row = QHBoxLayout()
+        browser_label = QLabel("CHROME PROFILE")
+        browser_label.setObjectName("section")
+        browser_row.addWidget(browser_label)
+        self.chrome_profile_picker = QComboBox()
+        self.chrome_profile_picker.setObjectName("chromeProfilePicker")
+        self.chrome_profile_picker.addItem("Automatic — choose in your request", "")
+        self.chrome_profile_picker.setToolTip("Choose which real Chrome profile AETHER uses for browser actions")
+        self.chrome_profile_picker.activated.connect(self._chrome_profile_chosen)
+        browser_row.addWidget(self.chrome_profile_picker, 1)
+        layout.addLayout(browser_row)
 
         input_label = QLabel("COMMAND")
         input_label.setObjectName("section")
@@ -579,7 +600,7 @@ class MainWindow(QMainWindow):
         self.voice_button.setText("◉")
         self.voice_button.setFixedSize(42, 38)
         self.voice_button.setToolTip("Toggle voice input")
-        self.voice_button.setEnabled(self._voice is not None)
+        self.voice_button.setEnabled(True)
         self.voice_button.clicked.connect(self._toggle_voice)
         command_controls.addWidget(self.voice_button)
         self.waveform = Waveform()
@@ -874,10 +895,45 @@ class MainWindow(QMainWindow):
         self.input.setPlainText(command)
         self._submit()
 
-    def set_chrome_profile(self, alias: str | None, description: str = "") -> None:
-        """Apply the tray's in-memory browser profile to subsequent agent prompts."""
+    def set_chrome_profile_choices(self, profiles: list[tuple[str, str]]) -> None:
+        """Display real ``(directory, description)`` choices from Chrome Local State."""
+        selected = self._chrome_profile_description
+        self.chrome_profile_picker.blockSignals(True)
+        self.chrome_profile_picker.clear()
+        self.chrome_profile_picker.addItem("Automatic — choose in your request", "")
+        for directory, description in profiles:
+            self.chrome_profile_picker.addItem(description, directory)
+        self.chrome_profile_picker.blockSignals(False)
+        if selected:
+            index = self.chrome_profile_picker.findText(selected)
+            if index >= 0:
+                self.chrome_profile_picker.setCurrentIndex(index)
+
+    def _chrome_profile_chosen(self, index: int) -> None:
+        directory = str(self.chrome_profile_picker.itemData(index) or "")
+        description = self.chrome_profile_picker.itemText(index) if directory else ""
+        self.chrome_profile_selected.emit(directory, description)
+
+    def set_chrome_profile(self, alias: str | None, description: str = "", directory: str = "") -> None:
+        """Apply the selected in-memory browser profile to subsequent agent prompts."""
         self._chrome_profile_alias = alias
         self._chrome_profile_description = description
+        index = self.chrome_profile_picker.findData(directory) if directory else 0
+        if index >= 0:
+            self.chrome_profile_picker.blockSignals(True)
+            self.chrome_profile_picker.setCurrentIndex(index)
+            self.chrome_profile_picker.blockSignals(False)
+
+    def show_opened_chrome_profile(self, profile_name: str) -> None:
+        """Reflect the actual profile reported by a successful browser launch."""
+        normalized = profile_name.strip().casefold()
+        for index in range(1, self.chrome_profile_picker.count()):
+            description = self.chrome_profile_picker.itemText(index)
+            if description.casefold().startswith(f"{normalized} (") or description.casefold() == normalized:
+                self.chrome_profile_picker.blockSignals(True)
+                self.chrome_profile_picker.setCurrentIndex(index)
+                self.chrome_profile_picker.blockSignals(False)
+                return
 
     def _set_running(self, running: bool) -> None:
         self.send_button.setProperty("running", running)
@@ -897,6 +953,9 @@ class MainWindow(QMainWindow):
 
     def _agent_event(self, event: str, message: str) -> None:
         self.append_message(event, message)
+        prefix = "Chrome launch requested for "
+        if event == "success" and message.startswith(prefix) and " at " in message:
+            self.show_opened_chrome_profile(message[len(prefix) :].split(" at ", 1)[0])
         self._update_model_privacy()
         if message:
             self._set_status(message, "cloud" if self._cloud_fallback_active() else "working")
@@ -1055,15 +1114,15 @@ class MainWindow(QMainWindow):
         # hide starts from the current opacity without stacking animators.
         start_opacity = self.windowOpacity() if hiding else 0.0
         self.setWindowOpacity(start_opacity)
-        self.setGeometry(self._scaled_geometry(final, 0.965, 22))
+        self.setGeometry(self._scaled_geometry(final, 0.94, 28))
         animation = QParallelAnimationGroup(self)
         fade = QPropertyAnimation(self, b"windowOpacity", animation)
-        fade.setDuration(390)
+        fade.setDuration(450)
         fade.setStartValue(start_opacity)
         fade.setEndValue(1.0)
         fade.setEasingCurve(QEasingCurve.Type.OutCubic)
         move = QPropertyAnimation(self, b"geometry", animation)
-        move.setDuration(440)
+        move.setDuration(470)
         move.setStartValue(self.geometry())
         move.setEndValue(final)
         move.setEasingCurve(QEasingCurve.Type.OutBack)
@@ -1141,7 +1200,7 @@ class MainWindow(QMainWindow):
 
     def set_voice(self, voice: VoiceView | None) -> None:
         self._voice = voice
-        self.voice_button.setEnabled(voice is not None)
+        self.voice_button.setEnabled(True)
         if voice is None:
             self._set_voice_active(False)
 

@@ -15,7 +15,7 @@ pytest.importorskip("PySide6.QtWidgets")
 
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QFrame
+from PySide6.QtWidgets import QApplication, QDialog, QFrame, QToolButton
 
 from aether.core.config import Settings
 from aether.core.nim import NimModel
@@ -108,6 +108,39 @@ def test_background_start_and_animated_visibility_do_not_restart_on_logs(window)
     window.finish_animations()
     assert not window.isVisible()
     assert not window._quitting
+
+
+def test_minimize_and_voice_setup_controls_remain_available(window) -> None:
+    from aether.ui.workers import _pynput_hotkey
+
+    assert _pynput_hotkey("<alt>+space") == "<alt>+<space>"
+    assert _pynput_hotkey("<ctrl>+<shift>+enter") == "<ctrl>+<shift>+<enter>"
+    minimize = window.findChild(QToolButton, "minimizeButton")
+    assert minimize is not None
+    window.show_palette()
+    window.finish_animations()
+    minimize.click()
+    assert window.isMinimized()
+    window.set_voice(None)
+    assert window.voice_button.isEnabled()
+    window._toggle_voice()
+    assert "Enable it in Settings" in window.log.toPlainText()
+
+
+def test_chrome_profile_picker_shows_real_choices_and_opened_profile(window) -> None:
+    choices = [("Default", "Your Chrome (Default)"), ("Profile 1", "Work (Profile 1)")]
+    window.set_chrome_profile_choices(choices)
+    assert window.chrome_profile_picker.count() == 3
+    selected: list[tuple[str, str]] = []
+    window.chrome_profile_selected.connect(lambda directory, name: selected.append((directory, name)))
+
+    window.chrome_profile_picker.activated.emit(2)
+
+    assert selected == [("Profile 1", "Work (Profile 1)")]
+    window.set_chrome_profile("aether_selected", "Work (Profile 1)", "Profile 1")
+    assert window.chrome_profile_picker.currentData() == "Profile 1"
+    window.show_opened_chrome_profile("Your Chrome")
+    assert window.chrome_profile_picker.currentData() == "Default"
 
 
 def test_blank_api_key_preserves_and_new_key_only_reaches_credential_store(

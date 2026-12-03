@@ -29,8 +29,17 @@ def palette_stylesheet() -> str:
     QLabel#privacy[cloud="true"] {{ color: #FFD59F; background: rgba(255, 159, 10, 24); border-color: rgba(255, 159, 10, 64); }}
     QLabel#section {{ color: #B9C0CF; font-size: 11px; font-weight: 650; letter-spacing: 1px; }}
     QLabel#status {{ color: #D7DCE7; font-size: 12px; }}
-    QToolButton#hideButton {{ color: #AEB5C4; background: transparent; border: 0; border-radius: 12px; font-size: 20px; padding: 2px; }}
-    QToolButton#hideButton:hover {{ color: white; background: rgba(255, 255, 255, 18); }}
+    QToolButton#hideButton, QToolButton#minimizeButton {{ color: #AEB5C4; background: transparent; border: 0; border-radius: 12px; font-size: 20px; padding: 2px; }}
+    QToolButton#hideButton:hover, QToolButton#minimizeButton:hover {{ color: white; background: rgba(255, 255, 255, 18); }}
+    QComboBox#chromeProfilePicker {{
+        background: {GLASS_CARD}; color: {TEXT_PRIMARY}; border: 1px solid rgba(255, 255, 255, 34);
+        border-radius: 10px; padding: 7px 11px; selection-background-color: {APPLE_BLUE};
+    }}
+    QComboBox#chromeProfilePicker::drop-down {{ border: 0; width: 26px; }}
+    QComboBox#chromeProfilePicker QAbstractItemView {{
+        background: #171B26; color: {TEXT_PRIMARY}; border: 1px solid #353D50;
+        selection-background-color: #284E78; outline: 0;
+    }}
     QPlainTextEdit#commandInput {{
         background: {GLASS_CARD}; color: {TEXT_PRIMARY}; border: 1px solid rgba(255, 255, 255, 34);
         border-radius: 15px; padding: 13px; font-size: 15px; selection-background-color: {APPLE_BLUE};

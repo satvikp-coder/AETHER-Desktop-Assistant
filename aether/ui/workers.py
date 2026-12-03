@@ -180,6 +180,18 @@ class ModelPreparationWorker(QThread):
         self.requestInterruption()
 
 
+def _pynput_hotkey(hotkey: str) -> str:
+    """Accept friendly named keys while producing pynput's canonical syntax."""
+    named_keys = {"space", "enter", "tab", "esc", "backspace", "delete", "insert"}
+    parts = []
+    for raw_part in hotkey.split("+"):
+        part = raw_part.strip()
+        if part.casefold() in named_keys:
+            part = f"<{part.casefold()}>"
+        parts.append(part)
+    return "+".join(parts)
+
+
 class GlobalHotkey(QObject):
     """A lazily imported pynput global hotkey with a Qt-safe callback."""
 
@@ -202,7 +214,7 @@ class GlobalHotkey(QObject):
         except (ImportError, ModuleNotFoundError) as exc:
             return f"Global hotkey unavailable: {exc}. Install pynput to enable Alt+Space."
         try:
-            listener = keyboard.GlobalHotKeys({self._hotkey: self.toggle_requested.emit})
+            listener = keyboard.GlobalHotKeys({_pynput_hotkey(self._hotkey): self.toggle_requested.emit})
             listener.daemon = True
             listener.start()
             self._listener = listener

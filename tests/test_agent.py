@@ -136,6 +136,7 @@ def test_native_tool_calls_take_precedence_over_fallback_json_content() -> None:
         '{"name":"record","arguments":{"value":5}}',
         '```json\n{"tool":"record","args":{"value":5}}\n```',
         '<tool_call>{"name":"record","arguments":{"value":5}}</tool_call>',
+        '<tool_call>\n{{"name":"record","arguments":{"value":5}}}\n</tool_call>',
         '[{"name":"record","arguments":{"value":5}}]',
     ],
 )

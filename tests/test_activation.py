@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
-import threading
+import subprocess
+import sys
 import time
+import uuid
 
 import pytest
 
@@ -31,34 +33,39 @@ def test_onboarding_status_accepts_utf8_bom(tmp_path) -> None:
 def test_second_instance_activation_uses_local_channel() -> None:
     QtNetwork = pytest.importorskip("PySide6.QtNetwork")
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
-    from aether.ui import app as app_module
-
     application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     server = QtNetwork.QLocalServer()
-    assert server.listen(app_module._INSTANCE_CHANNEL)
+    channel = f"aether-activation-test-{uuid.uuid4().hex}"
+    assert server.listen(channel)
 
-    result: list[bool] = []
-    worker = threading.Thread(target=lambda: result.append(app_module._signal_existing_instance()))
-    worker.start()
-    if not server.hasPendingConnections():
-        server.waitForNewConnection(2000)
-    socket = server.nextPendingConnection()
-    assert socket is not None
-    received = bytearray()
-    socket.readyRead.connect(lambda: received.extend(socket.readAll()))
-    # The client can finish writing before this test accepts the pending
-    # connection. Drain bytes that arrived before readyRead was connected.
-    received.extend(socket.readAll())
-    deadline = time.monotonic() + 2
-    while time.monotonic() < deadline:
-        # Process the server even when the client worker has already returned;
-        # otherwise its queued readyRead notification is never delivered.
-        application.processEvents()
-        if bytes(received).strip() == b"show":
-            break
-        time.sleep(0.01)
-    worker.join(timeout=1)
-    assert result == [True]
-    assert bytes(received).strip() == b"show"
-    socket.disconnectFromServer()
-    server.close()
+    client_code = (
+        "import sys; "
+        "from PySide6.QtCore import QCoreApplication; "
+        "import aether.ui.app as app_module; "
+        f"app_module._INSTANCE_CHANNEL = {channel!r}; "
+        "app = QCoreApplication([]); "
+        "sys.exit(0 if app_module._signal_existing_instance() else 2)"
+    )
+    client = subprocess.Popen([sys.executable, "-c", client_code])
+    try:
+        deadline = time.monotonic() + 10
+        while not server.hasPendingConnections() and time.monotonic() < deadline:
+            application.processEvents()
+            server.waitForNewConnection(50)
+        socket = server.nextPendingConnection()
+        assert socket is not None
+        received = bytearray()
+        socket.readyRead.connect(lambda: received.extend(socket.readAll()))
+        received.extend(socket.readAll())
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and bytes(received).strip() != b"show":
+            application.processEvents()
+            time.sleep(0.01)
+        assert bytes(received).strip() == b"show"
+        socket.disconnectFromServer()
+        assert client.wait(timeout=3) == 0
+    finally:
+        if client.poll() is None:
+            client.kill()
+            client.wait(timeout=3)
+        server.close()
