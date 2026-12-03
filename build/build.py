@@ -131,6 +131,22 @@ def run_checks(python: Path, include_voice: bool) -> None:
         run([python, "-c", VOICE_SMOKE_TEST])
 
 
+def prune_runtime() -> None:
+    """Remove unused localizations/plugins while preserving the active UI backend."""
+    internal = DIST_APP / "_internal"
+    translations = internal / "PySide6" / "translations"
+    if translations.is_dir():
+        for translation in translations.glob("*.qm"):
+            translation.unlink()
+    imageformats = internal / "PySide6" / "plugins" / "imageformats"
+    if imageformats.is_dir():
+        for plugin in imageformats.iterdir():
+            if plugin.is_file() and plugin.name.casefold() not in {"qsvg.dll", "qico.dll"}:
+                plugin.unlink()
+    optional_style = internal / "PySide6" / "plugins" / "styles" / "qmodernwindowsstyle.dll"
+    optional_style.unlink(missing_ok=True)
+
+
 def find_iscc() -> Path | None:
     configured = os.environ.get("ISCC")
     if configured:
@@ -223,6 +239,7 @@ def main() -> int:
     if not (DIST_APP / "AETHER.exe").is_file():
         raise BuildError(f"PyInstaller did not create {DIST_APP / 'AETHER.exe'}")
     print(f"Onedir app built: {DIST_APP / 'AETHER.exe'}")
+    prune_runtime()
     run([DIST_APP / "AETHER.exe", "--self-test"])
 
     if arguments.skip_installer:

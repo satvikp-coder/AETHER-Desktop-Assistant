@@ -86,6 +86,24 @@ if INCLUDE_VOICE:
     # data-only distribution. It is installed transitively on Windows.
     collect_package("_sounddevice_data")
 
+# Type stubs are never executed. PortAudio ships binaries for other operating
+# systems and architectures; only the native x64 Windows DLL is required.
+datas = [
+    (source, destination)
+    for source, destination in datas
+    if not source.casefold().endswith(".pyi")
+    and (
+        "portaudio-binaries" not in source.replace("\\", "/").casefold()
+        or Path(source).name.casefold() == "libportaudio64bit.dll"
+    )
+]
+binaries = [
+    (source, destination)
+    for source, destination in binaries
+    if "portaudio-binaries" not in source.replace("\\", "/").casefold()
+    or Path(source).name.casefold() == "libportaudio64bit.dll"
+]
+
 excludes = [
     # Large ML frameworks are optional hardware probes only, never bundled.
     "torch",
