@@ -102,7 +102,7 @@ def run_self_test(*, require_voice: bool = False, require_dependencies: bool = T
     except Exception as exc:
         check("destructive_denial", False, f"{type(exc).__name__}: {exc}")
 
-    for module_name in ("llama_cpp", "playwright.sync_api", "rapidocr_onnxruntime", "keyring"):
+    for module_name in ("llama_cpp", "playwright.sync_api", "rapidocr_onnxruntime", "keyring", "PySide6.QtNetwork"):
         try:
             __import__(module_name)
             check(f"import:{module_name}", True, "available")

@@ -1,0 +1,49 @@
+from __future__ import annotations
+
+import json
+import threading
+import time
+
+import pytest
+
+from aether.core.config import Settings
+
+
+def test_visible_startup_is_default_and_legacy_hidden_setting_migrates(tmp_path) -> None:
+    assert Settings().start_in_tray is False
+    path = tmp_path / "legacy.json"
+    path.write_text(json.dumps({"start_in_tray": True}), encoding="utf-8")
+
+    migrated = Settings.load(path)
+
+    assert migrated.start_in_tray is False
+    assert migrated.ui_schema_version == 1
+
+
+def test_second_instance_activation_uses_local_channel() -> None:
+    QtNetwork = pytest.importorskip("PySide6.QtNetwork")
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    from aether.ui import app as app_module
+
+    application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    server = QtNetwork.QLocalServer()
+    assert server.listen(app_module._INSTANCE_CHANNEL)
+
+    result: list[bool] = []
+    worker = threading.Thread(target=lambda: result.append(app_module._signal_existing_instance()))
+    worker.start()
+    if not server.hasPendingConnections():
+        server.waitForNewConnection(100)
+    socket = server.nextPendingConnection()
+    assert socket is not None
+    received = bytearray()
+    socket.readyRead.connect(lambda: received.extend(socket.readAll()))
+    deadline = time.monotonic() + 2
+    while worker.is_alive() and time.monotonic() < deadline:
+        application.processEvents()
+        time.sleep(0.01)
+    worker.join(timeout=1)
+    assert result == [True]
+    assert bytes(received).strip() == b"show"
+    socket.disconnectFromServer()
+    server.close()

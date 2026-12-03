@@ -122,7 +122,6 @@ excludes = [
     "_tkinter",
     "numpy.testing",
     "numpy.f2py",
-    "PySide6.QtNetwork",
     "kokoro_onnx",
     "piper",
     # Qt modules unused by this Widgets-only application. PySide6-Essentials

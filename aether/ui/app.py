@@ -14,6 +14,7 @@ from typing import Any, Protocol
 
 from PySide6.QtCore import QLockFile, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from aether.core.config import Settings, app_data_dir, default_config_path
@@ -194,6 +195,23 @@ class ModelManagerAdapter(QObject):
         return f"{repo}/{filename} • {device}{memory}"
 
 
+_INSTANCE_CHANNEL = "aether-palette-activate-v1"
+
+
+def _signal_existing_instance() -> bool:
+    """Ask the existing AETHER process to show its palette without a second process."""
+    socket = QLocalSocket()
+    socket.connectToServer(_INSTANCE_CHANNEL)
+    if not socket.waitForConnected(350):
+        return False
+    socket.write(b"show\n")
+    socket.flush()
+    # Let the existing process consume and acknowledge the activation before
+    # closing the local channel; immediate disconnect can drop the request.
+    socket.waitForDisconnected(500)
+    return True
+
+
 class AetherController(QObject):
     """Own long-lived UI integrations and perform an orderly real shutdown."""
 
@@ -219,6 +237,8 @@ class AetherController(QObject):
         self._nim_signature = self._current_nim_signature()
         self._selected_chrome_profile: str | None = None
         self._chrome_profile_alias = "aether_selected"
+        self._instance_server = QLocalServer(self)
+        self._instance_server.newConnection.connect(self._accept_activation)
 
         self.window = MainWindow(settings, model_manager, self._create_agent)
         self.window.settings_saved.connect(self._settings_saved)
@@ -361,6 +381,11 @@ class AetherController(QObject):
         self.window.submit_command("Analyze my PC for safe cleanup opportunities")
 
     def start(self) -> None:
+        if not self._instance_server.listen(_INSTANCE_CHANNEL):
+            self.window.log_message(
+                "warning",
+                f"Could not listen for palette activation requests: {self._instance_server.errorString()}",
+            )
         self.tray.show()
         if not QSystemTrayIcon.isSystemTrayAvailable():
             self.window.log_message(
@@ -377,6 +402,18 @@ class AetherController(QObject):
         self.window.start(start_in_tray=start_in_tray)
         self._restart_voice()
         QTimer.singleShot(1400, self._announce_tray)
+
+    def _accept_activation(self) -> None:
+        socket = self._instance_server.nextPendingConnection()
+        if socket is None:
+            return
+        socket.readyRead.connect(lambda: self._read_activation(socket))
+
+    def _read_activation(self, socket: QLocalSocket) -> None:
+        command = bytes(socket.readAll()).strip()
+        if command == b"show":
+            self.window.show_palette()
+        socket.disconnectFromServer()
 
     def _announce_tray(self) -> None:
         if self._quitting or not self.tray.isVisible() or not QSystemTrayIcon.supportsMessages():
@@ -519,6 +556,7 @@ class AetherController(QObject):
         self._cleaned = True
         self._quitting = True
         self.hotkey.stop()
+        self._instance_server.close()
         # Joining the workers is intentional: QThread must never be destroyed
         # while model preparation or an agent invocation is still executing.
         self.window.shutdown()
@@ -674,12 +712,12 @@ def run() -> int:
     instance_lock.setStaleLockTime(30_000)
     if not instance_lock.tryLock(100):
         if instance_lock.error() == QLockFile.LockError.LockFailedError:
-            QMessageBox.information(
-                None,
-                "AETHER is already running",
-                "Another AETHER instance is already running. Open it from the system tray or press "
-                "Alt+Space. This second instance will now close.",
-            )
+            if not _signal_existing_instance():
+                QMessageBox.information(
+                    None,
+                    "AETHER is already running",
+                    "AETHER is running in the system tray. Open it there or press Alt+Space to show the palette.",
+                )
             return 0
         QMessageBox.critical(
             None,

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "AETHER"
+UI_SCHEMA_VERSION = 1
 DEFAULT_NIM_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 SUPPORTED_NIM_MODELS = (
     DEFAULT_NIM_MODEL,
@@ -51,7 +52,8 @@ class Settings:
     chrome_profile_aliases: dict[str, str] = field(default_factory=dict)
     project_folders: dict[str, str] = field(default_factory=dict)
     startup_enabled: bool = False
-    start_in_tray: bool = True
+    start_in_tray: bool = False
+    ui_schema_version: int = UI_SCHEMA_VERSION
     voice_enabled: bool = True
     wake_word_enabled: bool = True
     nim_enabled: bool = True
@@ -86,6 +88,14 @@ class Settings:
                 # merely because new fields were introduced.
                 values.setdefault("voice_enabled", False)
                 values.setdefault("wake_word_enabled", False)
+                # v1.1.0 started hidden by default, which looked like a failed
+                # launch. Migrate once to a visible startup while preserving the
+                # explicit preference on later config versions.
+                if "ui_schema_version" not in raw:
+                    values["start_in_tray"] = False
+                else:
+                    values.setdefault("start_in_tray", False)
+                values.setdefault("ui_schema_version", UI_SCHEMA_VERSION)
                 settings = cls(**values)
                 settings.validate()
                 return settings
@@ -134,6 +144,7 @@ class Settings:
         self._validate_integer("model_context", self.model_context, 512, 32768)
         self._validate_integer("model_threads", self.model_threads, 1, 128)
         self._validate_integer("max_agent_steps", self.max_agent_steps, 1, 32)
+        self._validate_integer("ui_schema_version", self.ui_schema_version, 1, UI_SCHEMA_VERSION)
         self._validate_aliases("Chrome profile", self.chrome_profile_aliases)
         self._validate_aliases("Project folder", self.project_folders)
         for name in (
