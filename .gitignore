@@ -12,6 +12,7 @@ build/temp/
 build/tools/
 build/smoke-data*/
 build/repro-*/
+build/compat-*/
 dist/
 *.gguf
 *.onnx

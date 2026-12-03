@@ -40,7 +40,7 @@ from aether.tools import register_all_tools
 registry = ToolRegistry()
 register_all_tools(registry)
 assert len(registry) == 30, f"Expected 30 built-in tools, found {len(registry)}"
-assert aether.__version__ == "1.1.0"
+assert aether.__version__ == "1.1.1"
 print(f"AETHER {aether.__version__}: imports and {len(registry)} tool registrations verified")
 """
 
@@ -223,6 +223,7 @@ def main() -> int:
     if not (DIST_APP / "AETHER.exe").is_file():
         raise BuildError(f"PyInstaller did not create {DIST_APP / 'AETHER.exe'}")
     print(f"Onedir app built: {DIST_APP / 'AETHER.exe'}")
+    run([DIST_APP / "AETHER.exe", "--self-test"])
 
     if arguments.skip_installer:
         print("Installer compilation skipped by request; no new installer is reported.")

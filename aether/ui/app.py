@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from aether.core.config import Settings, app_data_dir, default_config_path
 from aether.core.contracts import ConfirmationHandler, EventHandler
+from aether.ui.glass import enable_windows_glass
 from aether.ui.main_window import MainWindow, ModelManagerView, VoiceView
 from aether.ui.onboarding import OnboardingDialog, mark_first_run_complete, should_show_onboarding
 from aether.ui.settings_dialog import apply_startup_setting
@@ -609,6 +610,7 @@ def _run_application(application: QApplication, data_dir: Path) -> int:
 
     if onboarding_required:
         onboarding = OnboardingDialog(settings, model_manager.selection_description())
+        enable_windows_glass(onboarding)
         if onboarding.exec() != OnboardingDialog.DialogCode.Accepted:
             return 0
         onboarding_error = _complete_onboarding(settings, onboarding.startup_enabled.isChecked(), data_dir)

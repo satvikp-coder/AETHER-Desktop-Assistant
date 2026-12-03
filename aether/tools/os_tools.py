@@ -554,7 +554,7 @@ def _mss_screenshot(target: Path) -> tuple[int, int]:
     import mss
     from mss.tools import to_png
 
-    with mss.mss() as capture:
+    with mss.MSS() as capture:
         raw = capture.grab(capture.monitors[0])
         to_png(raw.rgb, raw.size, output=str(target))
         return int(raw.width), int(raw.height)

@@ -427,6 +427,23 @@ class ModelManager:
             raise ValueError(f"Tool schemas cannot form a valid constrained JSON schema: {exc.message}") from exc
         return schema
 
+    def _grammar_envelope_schema(self, tools_schema: list[dict[str, Any]]) -> dict[str, Any]:
+        """Keep native grammar shallow; full argument validation happens afterward."""
+        full_schema = self._constrained_tool_schema(tools_schema)
+        names = [
+            alternative["properties"]["name"]["const"]
+            for alternative in full_schema["anyOf"]
+        ]
+        return {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "enum": names},
+                "arguments": {"type": "object"},
+            },
+            "required": ["name", "arguments"],
+            "additionalProperties": False,
+        }
+
     def generate_tool_call(
         self,
         messages: list[dict[str, Any]],
@@ -436,12 +453,13 @@ class ModelManager:
         if not messages or not all(isinstance(message, dict) for message in messages):
             raise ValueError("messages must be a non-empty list of dictionaries.")
         schema = self._constrained_tool_schema(tools_schema)
+        grammar_schema = self._grammar_envelope_schema(tools_schema)
         llama = self._get_llama()
         try:
             with self._inference_lock:
                 response = llama.create_chat_completion(
                     messages=messages,
-                    response_format={"type": "json_object", "schema": schema},
+                    response_format={"type": "json_object", "schema": grammar_schema},
                 )
         except Exception as exc:
             raise RuntimeError(f"Constrained local tool-call generation failed: {exc}") from exc

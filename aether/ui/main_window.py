@@ -68,7 +68,9 @@ from PySide6.QtWidgets import (
 
 from aether.core.config import Settings
 from aether.core.contracts import ApprovalRequest, ConfirmationHandler, EventHandler
+from aether.ui.glass import enable_windows_glass
 from aether.ui.settings_dialog import SettingsDialog
+from aether.ui.theme import palette_stylesheet
 from aether.ui.workers import (
     AgentRunner,
     AgentWorker,
@@ -278,8 +280,8 @@ class ConfirmationDialog(QDialog):
             QPushButton {{ background: #202b3e; color: #edf1fa; border: 1px solid #34425b;
                 border-radius: 7px; padding: 10px 20px; font-weight: 600; }}
             QPushButton:hover {{ background: #2b3952; }}
-            QPushButton#approve {{ background: #596fe5; border: 0; }}
-            QPushButton#approve:hover {{ background: #7188ff; }}
+            QPushButton#approve {{ background: #0A84FF; border: 0; }}
+            QPushButton#approve:hover {{ background: #339DFF; }}
             """
         )
         layout = QVBoxLayout(self)
@@ -524,46 +526,7 @@ class MainWindow(QMainWindow):
 
         palette = QFrame()
         palette.setObjectName("palette")
-        palette.setStyleSheet(
-            """
-            QFrame#palette { background: #0c121e; border: 1px solid #303d59; border-radius: 19px; }
-            QWidget { color: #e8edf8; font-family: "Segoe UI"; }
-            QLabel#brand { color: #f5f7ff; font-size: 19px; font-weight: 700; letter-spacing: 4px; }
-            QLabel#subtitle, QLabel#muted, QLabel#hint { color: #8998b3; font-size: 11px; }
-            QLabel#subtitle { color: #8296c9; font-size: 9px; font-weight: 600; letter-spacing: 2px; }
-            QLabel#privacy { color: #acbaff; background: #18243d; border: 1px solid #354a7c;
-                border-radius: 10px; padding: 5px 10px; font-size: 10px; font-weight: 600; }
-            QLabel#privacy[cloud="true"] { color: #ddc3ff; background: #28203e; border-color: #604885; }
-            QLabel#section { color: #9fadd0; font-size: 10px; font-weight: 700; letter-spacing: 2px; }
-            QLabel#status { color: #c4cee0; font-size: 12px; }
-            QToolButton#hideButton { color: #8f9bb0; background: transparent; border: 0;
-                border-radius: 12px; font-size: 20px; padding: 2px; }
-            QToolButton#hideButton:hover { color: #ffffff; background: #252e40; }
-            QPlainTextEdit#commandInput { background: #131d2e; color: #f3f6ff; border: 1px solid #354763;
-                border-radius: 13px; padding: 13px; font-size: 15px; selection-background-color: #536dfe; }
-            QPlainTextEdit#commandInput:focus { border: 1px solid #7e94ff; background: #152136; }
-            QPlainTextEdit#commandInput:disabled { color: #68748a; background: #111722; }
-            QTextBrowser#executionLog { background: #080e18; color: #dce5f5; border: 1px solid #25334b;
-                border-radius: 13px; padding: 9px; font-size: 12px; }
-            QPushButton#sendButton { background: #667df2; color: white; border: 1px solid #8195ff; border-radius: 10px;
-                padding: 10px 19px; font-weight: 600; min-width: 74px; }
-            QPushButton#sendButton:hover { background: #7b90ff; border-color: #a9b7ff; }
-            QPushButton#sendButton:disabled { background: #2a3448; color: #748097; border-color: #2a3448; }
-            QPushButton#sendButton[running="true"] { background: #4a3041; color: #ffb5bf; border-color: #79465c; }
-            QPushButton#retryButton { background: #282139; color: #e2c7ff; border: 1px solid #604b80;
-                border-radius: 8px; padding: 5px 11px; font-size: 11px; font-weight: 600; }
-            QPushButton#retryButton:hover { background: #3a2c52; border-color: #9678c4; }
-            QToolButton#voiceButton { background: #1a2333; color: #9aabce; border: 1px solid #303d55;
-                border-radius: 9px; font-size: 17px; padding: 7px; }
-            QToolButton#voiceButton:hover { background: #26334a; color: #cbd6ff; }
-            QToolButton#voiceButton[active="true"] { color: #ff9daa; background: #382333; border-color: #82465c; }
-            QProgressBar { background: #192234; border: 0; border-radius: 2px; max-height: 4px; }
-            QProgressBar::chunk { background: #7086f5; border-radius: 2px; }
-            QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }
-            QScrollBar::handle:vertical { background: #344159; border-radius: 4px; min-height: 28px; }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-            """
-        )
+        palette.setStyleSheet(palette_stylesheet())
         shadow = QGraphicsDropShadowEffect(palette)
         shadow.setBlurRadius(42)
         shadow.setOffset(0, 9)
@@ -982,6 +945,7 @@ class MainWindow(QMainWindow):
             return
         self.show_palette()
         dialog = ConfirmationDialog(request_object, self)
+        enable_windows_glass(dialog)
         self._confirmation_dialog = dialog
         try:
             approved = dialog.exec() == QDialog.DialogCode.Accepted
@@ -1087,6 +1051,7 @@ class MainWindow(QMainWindow):
         final = QRect(self._rest_geometry)
         self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         QMainWindow.show(self)
+        enable_windows_glass(self)
         self.setGeometry(final)
         self.raise_()
         self.activateWindow()
@@ -1173,6 +1138,7 @@ class MainWindow(QMainWindow):
 
     def open_settings(self) -> None:
         dialog = SettingsDialog(self.settings, self)
+        enable_windows_glass(dialog)
         dialog.settings_saved.connect(self.settings_saved)
         dialog.exec()
 

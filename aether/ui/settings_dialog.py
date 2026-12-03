@@ -203,8 +203,8 @@ class SettingsDialog(QDialog):
             QGroupBox::title { subcontrol-origin: margin; left: 12px; color: #aebdff; padding: 0 5px; }
             QPushButton { background: #202b3e; color: #edf1fa; border: 1px solid #34425b; border-radius: 7px; padding: 8px 13px; }
             QPushButton:hover { background: #2b3952; border-color: #6178bd; }
-            QPushButton#saveButton { background: #6176ed; border: 0; font-weight: 600; }
-            QPushButton#saveButton:hover { background: #7589ff; }
+            QPushButton#saveButton { background: #0A84FF; border: 0; font-weight: 600; }
+            QPushButton#saveButton:hover { background: #339DFF; }
             QCheckBox { color: #dbe3f2; spacing: 8px; }
             QCheckBox::indicator { width: 16px; height: 16px; }
             QScrollBar:vertical { background: transparent; width: 9px; }

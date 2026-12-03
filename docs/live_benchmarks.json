@@ -1,0 +1,64 @@
+{
+  "hardware": {
+    "total_ram_gb": 15.69,
+    "available_ram_gb": 5.49,
+    "cpu_threads": 12,
+    "gpu_name": "Intel(R) Iris(R) Xe Graphics",
+    "gpu_vram_gb": 2.0,
+    "gpu_backend": "windows",
+    "has_gpu": true
+  },
+  "model": {
+    "repo_id": "Qwen/Qwen2.5-7B-Instruct-GGUF",
+    "filename": "qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf",
+    "filenames": [
+      "qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf",
+      "qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf"
+    ],
+    "gpu_layers": 0,
+    "reason": "At least 12 GiB RAM or a GPU with at least 6 GiB VRAM; selected the 7B model."
+  },
+  "average_latency_seconds": 7.59,
+  "calls": [
+    {
+      "prompt": "Open my Desktop folder and start a Claude session in it",
+      "tool": "launch_claude_session",
+      "arguments": {
+        "folder_path": "Desktop"
+      },
+      "latency_seconds": 11.883
+    },
+    {
+      "prompt": "Clean up my entire PC",
+      "tool": "analyze_cleanup",
+      "arguments": {},
+      "latency_seconds": 3.9
+    },
+    {
+      "prompt": "Open my default Chrome profile and play lo-fi study beats on YouTube",
+      "tool": "play_youtube",
+      "arguments": {
+        "profile": "Default",
+        "query": "lofi study beats"
+      },
+      "latency_seconds": 8.012
+    },
+    {
+      "prompt": "Check my unread emails in Chrome and draft a reply saying I will review it tomorrow",
+      "tool": "email_read",
+      "arguments": {
+        "profile": "Default",
+        "query": "is:unread",
+        "limit": 10
+      },
+      "latency_seconds": 9.797
+    },
+    {
+      "prompt": "What is my current RAM and disk usage?",
+      "tool": "get_system_health",
+      "arguments": {},
+      "latency_seconds": 4.359
+    }
+  ],
+  "destructive_calls_executed": false
+}

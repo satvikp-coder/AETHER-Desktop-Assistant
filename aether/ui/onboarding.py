@@ -93,8 +93,8 @@ class OnboardingDialog(QDialog):
             QPushButton { background: #202b3e; color: #edf1fa; border: 1px solid #34425b;
                 border-radius: 7px; padding: 9px 18px; font-weight: 600; }
             QPushButton:hover { background: #2b3952; }
-            QPushButton#continueButton { background: #6176ed; border: 0; }
-            QPushButton#continueButton:hover { background: #7589ff; }
+            QPushButton#continueButton { background: #0A84FF; border: 0; }
+            QPushButton#continueButton:hover { background: #339DFF; }
             """
         )
         layout = QVBoxLayout(self)

@@ -216,7 +216,8 @@ def test_generate_tool_call_uses_and_validates_json_schema() -> None:
     assert call.arguments == {"path": "Desktop"}
     response_format = captured["response_format"]
     assert response_format["type"] == "json_object"
-    assert response_format["schema"]["anyOf"][0]["properties"]["name"]["const"] == "open_folder"
+    assert response_format["schema"]["properties"]["name"]["enum"] == ["open_folder"]
+    assert response_format["schema"]["additionalProperties"] is False
 
 
 def test_progress_bar_survives_windowed_none_standard_streams() -> None:

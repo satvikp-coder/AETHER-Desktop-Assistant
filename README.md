@@ -5,7 +5,7 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![MIT license](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-AETHER 1.1 is a local-first Windows 10/11 personal assistant. It combines a PySide6 command palette, local Qwen inference through llama.cpp, and 30 schema-validated Windows/browser tools. Destructive operations require one-time approval for the exact arguments shown in the UI.
+AETHER 1.1.1 is a local-first Windows 10/11 personal assistant. It combines a PySide6 command palette, local Qwen inference through llama.cpp, and 30 schema-validated Windows/browser tools. Destructive operations require one-time approval for the exact arguments shown in the UI.
 
 **This source tree does not include a prebuilt installer or downloaded AI models.** The files under `build/` create them; do not treat `dist/` as available until a build has actually completed. GitHub Actions artifacts and Releases likewise exist only after their workflows succeed.
 
@@ -15,7 +15,7 @@ AETHER 1.1 is a local-first Windows 10/11 personal assistant. It combines a PySi
 | --- | --- |
 | ![AETHER command palette](docs/images/aether-palette.png) | ![AETHER cleanup review](docs/images/aether-cleanup-review.png) |
 
-Recreate these verified Windows-font previews without downloading models or invoking tools with `python scripts/render_preview.py`.
+Recreate these verified Windows-font previews without downloading models or invoking tools with `python scripts/render_preview.py`. The interface uses Apple-inspired glass panels, native Windows 11 acrylic/rounded backdrops where supported, a Qt fallback, and animated tray transitions.
 
 ## Architecture
 
@@ -43,6 +43,16 @@ Model inference and tool orchestration stay on the current PC. Browser tools sti
 - `launch_claude_session` opens a separately installed interactive Claude CLI; subsequent Claude authentication, network use, tools, and data handling are governed by that program, not by AETHER's local Qwen runtime.
 - There is no AETHER telemetry component in this source.
 - Screen captures, OCR, clipboard reads, Gmail metadata, files, and command output are processed with the current user's permissions and may be added to the local model conversation. AETHER is not a security sandbox.
+
+## Measured Windows verification
+
+A real 13th-gen Intel i7-1355U machine (15.69 GiB RAM, Intel Iris Xe, 12 logical threads) loaded the two-shard Qwen 2.5 7B Q4_K_M model through the pinned `llama-cpp-python==0.3.36` CPU backend. Five real schema-constrained prompts produced valid tool calls with **7.59 seconds average latency** per call (52.51 seconds for the complete run). The checks covered Claude/Desktop, cleanup analysis, YouTube, unread-email reading, and system health; no destructive call or email send was executed. Raw measurements are in `docs/live_benchmarks.json`. Latency varies with hardware, context, and background load.
+
+## Executable verification
+
+Run `AETHER.exe --version` for the package version or `AETHER.exe --self-test` for offline verification of hardware discovery, configuration, all 30 tool schemas, destructive denial, constrained tool-call parsing, and packaged imports. The self-test does not download/load models, open audio devices, or use the network. From source, use `python main.py --self-test`.
+
+For opt-in real-system checks, set `AETHER_RUN_LIVE_TESTS=1` and run `python -m pytest -v tests/real_e2e_suite.py`. These checks launch only test-owned processes, use isolated cleanup files, never send email, and do not perform PC-wide deletion.
 
 ## Optional NVIDIA NIM fallback
 
@@ -192,7 +202,7 @@ For a development/custom frozen build with NVIDIA CUDA, install a compatible CUD
 .\.venv\Scripts\python.exe -m pip uninstall -y llama-cpp-python
 $env:CMAKE_ARGS = "-DGGML_CUDA=on"
 $env:FORCE_CMAKE = "1"
-.\.venv\Scripts\python.exe -m pip install --no-cache-dir --no-binary llama-cpp-python "llama-cpp-python==0.3.38"
+.\.venv\Scripts\python.exe -m pip install --no-cache-dir --no-binary llama-cpp-python "llama-cpp-python==0.3.36"
 Remove-Item Env:CMAKE_ARGS, Env:FORCE_CMAKE
 ```
 
@@ -257,8 +267,8 @@ The build does not download LLM/Whisper/Kokoro/Piper models, sign binaries, publ
 To publish, first update the project/installer version metadata as appropriate, commit and test the changes, then tag and push a release ref:
 
 ```powershell
-git tag v1.1.0
-git push origin v1.1.0
+git tag v1.1.1
+git push origin v1.1.1
 ```
 
 Use a new, meaningful version tag rather than blindly reusing the example. A normal `main` push never creates a Release. The workflow does not sign the installer. Neither an Actions artifact nor a Release attachment should be described as available until the corresponding run has actually succeeded.
