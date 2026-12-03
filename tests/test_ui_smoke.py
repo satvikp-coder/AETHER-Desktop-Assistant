@@ -162,7 +162,7 @@ def test_clear_saved_key_is_explicit(application, monkeypatch: pytest.MonkeyPatc
 def test_model_adapter_wraps_local_success_without_cloud_request(
     application, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("aether.core.credentials.get_nvidia_api_key", lambda: "saved-secret")
+    monkeypatch.setattr("aether.core.resilient_model.get_nvidia_api_key", lambda: "saved-secret")
 
     class LocalManager:
         def __init__(self, settings: Settings) -> None:
@@ -191,7 +191,7 @@ def test_model_adapter_wraps_local_success_without_cloud_request(
 def test_local_preparation_failure_returns_consented_nim_without_inference(
     application, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("aether.core.credentials.get_nvidia_api_key", lambda: "saved-secret")
+    monkeypatch.setattr("aether.core.resilient_model.get_nvidia_api_key", lambda: "saved-secret")
 
     class FailingLocalManager:
         def __init__(self, settings: Settings) -> None:
