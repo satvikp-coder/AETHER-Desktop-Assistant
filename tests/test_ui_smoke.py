@@ -13,6 +13,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets")
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFrame, QToolButton
@@ -115,6 +116,8 @@ def test_minimize_and_voice_setup_controls_remain_available(window) -> None:
 
     assert _pynput_hotkey("<alt>+space") == "<alt>+<space>"
     assert _pynput_hotkey("<ctrl>+<shift>+enter") == "<ctrl>+<shift>+<enter>"
+    assert int(window.windowFlags()) & 0xFF == int(Qt.WindowType.Window)
+    assert window.windowFlags() & Qt.WindowType.WindowMinimizeButtonHint
     minimize = window.findChild(QToolButton, "minimizeButton")
     assert minimize is not None
     window.show_palette()
@@ -141,6 +144,40 @@ def test_chrome_profile_picker_shows_real_choices_and_opened_profile(window) -> 
     assert window.chrome_profile_picker.currentData() == "Profile 1"
     window.show_opened_chrome_profile("Your Chrome")
     assert window.chrome_profile_picker.currentData() == "Default"
+
+
+def test_profile_selector_uses_the_current_machines_profiles(
+    application, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    friend_profile = SimpleNamespace(
+        directory="Profile 42",
+        name="Friend",
+        user_name="friend@example.test",
+        exists=True,
+    )
+    monkeypatch.setattr(
+        "aether.tools.browser_tools.discover_chrome_profiles",
+        lambda: [friend_profile],
+    )
+    controller = AetherController(
+        application,
+        Settings(voice_enabled=False, wake_word_enabled=False),
+        PreviewModel(),
+        object,
+        object(),
+    )
+    try:
+        controller._refresh_window_chrome_profiles()
+        picker = controller.window.chrome_profile_picker
+        assert picker.count() == 2
+        assert picker.itemData(1) == "Profile 42"
+        assert picker.itemText(1).startswith("Friend (Profile 42)")
+    finally:
+        controller._cleanup()
+        controller.deleteLater()
+        application.processEvents()
 
 
 def test_blank_api_key_preserves_and_new_key_only_reaches_credential_store(

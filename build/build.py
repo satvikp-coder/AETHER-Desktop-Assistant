@@ -40,7 +40,7 @@ from aether.tools import register_all_tools
 registry = ToolRegistry()
 register_all_tools(registry)
 assert len(registry) == 30, f"Expected 30 built-in tools, found {len(registry)}"
-assert aether.__version__ == "1.1.4"
+assert aether.__version__ == "1.1.5"
 print(f"AETHER {aether.__version__}: imports and {len(registry)} tool registrations verified")
 """
 
